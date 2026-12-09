@@ -1,0 +1,25 @@
+name: Quality checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  verify:
+    name: Test, lint, and build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npm run test:coverage
+      - run: npm run lint
+      - run: npm run build
+        env:
+          # S3 is initialized when route modules load; no AWS calls run at build time.
+          AWS_REGION: us-east-1
