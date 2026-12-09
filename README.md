@@ -1,8 +1,8 @@
 # RAG Support System
 
-A document-ingestion foundation for a retrieval-augmented support application. Built to understand the engineering behind AI-assisted answers: storing source documents, extracting usable text, and persisting chunks.
+A document-backed support prototype. It stores source PDFs, extracts and chunks their text, writes embeddings, and answers questions with citations from the retrieved passages.
 
-**Status:** development prototype. Upload, extraction, and chunk persistence are implemented. Embeddings, vector search, and question answering are planned.
+**Status:** development prototype. Upload, extraction, chunking, embedding writes, vector search, and cited streaming chat are implemented and covered by unit tests. A fresh environment has not been verified end to end against a live database, object store, and model provider.
 
 ## Current capabilities
 
@@ -10,7 +10,10 @@ A document-ingestion foundation for a retrieval-augmented support application. B
 - Store source files in AWS S3 under UUID-based keys and metadata in PostgreSQL.
 - Extract PDF text through `POST /api/extract`.
 - Split text with the `cl100k_base` tokenizer: 500 target tokens, 600 maximum, and 75 overlap tokens.
-- Persist ordered chunks with a unique `(documentId, chunkIndex)` constraint.
+- During extraction, create `text-embedding-3-small` embeddings and write them to `DocumentChunk.embedding` (`vector(1536)`).
+- Return nearest chunks through `POST /api/search` (cosine distance, up to 5 by default).
+- Answer through `POST /api/chat` with `gpt-4.1-mini`, using only the retrieved chunks as context. The page requests `text/event-stream`, shows citations, and can stop an in-progress answer. Callers that omit that `Accept` header still receive JSON.
+- Attach a request ID and stage timing to search and chat calls.
 
 ## Architecture
 
@@ -18,20 +21,25 @@ A document-ingestion foundation for a retrieval-augmented support application. B
 flowchart TD
   Client[Client] --> Upload[Upload API]
   Upload --> S3[(AWS S3)]
-  Upload --> DB[(PostgreSQL)]
+  Upload --> DB[(PostgreSQL + pgvector)]
   Client --> Extract[Extraction API]
   S3 --> Extract
   Extract --> Parse[PDF parsing and token chunking]
-  Parse --> DB
+  Parse --> Embed[Embedding]
+  Embed --> DB
+  Client --> Chat[Chat API]
+  Chat --> Search[Vector search]
+  Search --> DB
+  Chat --> Model[Answer model]
 ```
 
-Next.js route handlers provide the API boundary. S3 holds original PDFs; PostgreSQL holds document metadata and chunks through Prisma. Separating binary storage from structured metadata makes the responsibilities explicit, but requires failure recovery across both services.
+Next.js route handlers provide the API boundary. S3 holds original PDFs. PostgreSQL holds document metadata, chunks, and embeddings through Prisma and pgvector. Chat retrieves chunks before calling the model, and returns those chunks as citations. Citations identify retrieved passages; they are not a claim that every sentence is supported by every source.
 
-Important files: `app/api/upload/route.ts`, `app/api/extract/route.ts`, `lib/s3.ts`, `lib/chunkTest.ts`, and `prisma/schema.prisma`. Despite its name, `chunkTest.ts` contains the chunking implementation; it is not an automated test suite.
+Important files: `app/api/upload/route.ts`, `app/api/extract/route.ts`, `app/api/search/route.ts`, `app/api/chat/route.ts`, `lib/s3.ts`, `lib/chunkTest.ts`, `lib/retrieval.ts`, and `prisma/schema.prisma`. Despite its name, `chunkTest.ts` contains the chunking implementation.
 
 ## Run locally
 
-Prerequisites: a Node.js version supported by the locked Next.js release, npm, Docker Compose, and an AWS S3 bucket with permission to put and get objects. Use non-sensitive sample PDFs.
+Prerequisites: a Node.js version supported by the locked Next.js release, npm, Docker Compose, an AWS S3 bucket with permission to put and get objects, and an OpenAI API key. Use non-sensitive sample PDFs.
 
 ```bash
 git clone https://github.com/StevenMC06/RAG-support-system.git
@@ -48,9 +56,10 @@ AWS_REGION=your-aws-region
 AWS_BUCKET_NAME=your-development-bucket
 AWS_ACCESS_KEY_ID=your-development-access-key
 AWS_SECRET_ACCESS_KEY=your-development-secret-key
+OPENAI_API_KEY=your-openai-api-key
 ```
 
-The database credentials match the local Compose configuration and are for local development only. Never commit real AWS credentials.
+The database credentials match the local Compose configuration and are for local development only. Never commit real AWS or OpenAI credentials. `lib/embeddings.ts` reads `OPENAI_API_KEY`. The chat route uses the OpenAI SDK default for the same variable.
 
 ```bash
 npx prisma generate
@@ -65,35 +74,41 @@ Open http://localhost:3000. These setup commands follow the committed configurat
 ```bash
 curl -X POST http://localhost:3000/api/upload -F 'document=@sample.pdf'
 curl -X POST http://localhost:3000/api/extract -H 'Content-Type: application/json' -d '{"documentId":1}'
+curl -X POST http://localhost:3000/api/search -H 'Content-Type: application/json' -d '{"question":"What does the document say about refunds?"}'
+curl -X POST http://localhost:3000/api/chat -H 'Content-Type: application/json' -H 'Accept: text/event-stream' -d '{"question":"What does the document say about refunds?"}'
 ```
 
-Replace `1` with the ID returned by your upload. Successful extraction returns metadata, chunk count, and a preview of the first three chunks.
+Replace `1` with the ID returned by your upload. Extraction must finish before search or chat can retrieve that document. Successful extraction returns chunk and embedding counts. Search returns ranked chunks. Streaming chat emits `sources`, `delta`, and `done` events.
 
 ## Validation
 
 ```bash
+npm test
+npm run test:coverage
 npm run lint
 npx tsc --noEmit
 npm run build
 ```
 
-These are static/build checks, not behavioral tests. The repository currently has no `npm test` script or CI workflow. Integration checks require the configured database and S3 bucket.
+`npm test` runs Vitest. The tests mock storage, the database, and the model provider; they do not prove a live retrieval path. `npm run test:coverage` is what CI runs, followed by lint and build (`.github/workflows/quality.yml`). The production build needs `AWS_REGION` set because the S3 client is created when route modules load; CI uses a placeholder and does not call AWS. Integration checks still require the configured database, bucket, and API key.
 
 ## Engineering decisions and limitations
 
 - **UUID object keys** avoid filename collisions; they do not deduplicate retries.
-- **Token-based chunking** makes chunk size explicit for future embedding inputs. Chunk quality and overlap still need retrieval evaluation.
-- **Database constraints** prevent duplicate chunk positions, but chunk deletion, insertion, and status updates are not one transaction. Concurrent extraction and interrupted retries need work.
+- **Token-based chunking** makes chunk size explicit for embedding inputs. Chunk quality and overlap still need retrieval evaluation.
+- **Embedding writes** happen inside extraction. Each vector is written twice (a string-built update, then a parameterized update). Chunk deletion, insert, and vector updates are not one transaction. Concurrent extraction and interrupted retries can leave a document half-updated.
+- **No similarity index yet.** Search orders by cosine distance (`<=>`) without an HNSW index. That is fine for a small local corpus and will not stay fine as the table grows. Add the index only after confirming vectors in a live database.
 - **Cross-service recovery:** S3 upload can succeed while metadata creation fails, leaving an orphaned object. Cleanup and idempotency are planned.
-- **Processing status:** `uploaded` and `processed` track ingestion only. Neither means a document is ready for question answering.
-- **API hardening:** authentication, authorization, consistent validation/errors, and removal of PDF-buffer logging remain necessary before public deployment.
-- **Execution:** extraction runs within the request. Background jobs and richer retry handling are deferred until ingestion is reliable.
+- **Processing status:** `uploaded` and `processed` track ingestion only. Search only returns chunks whose embedding is non-null.
+- **Streaming:** Stop aborts the browser request and prevents answer generation from starting after a cancelled retrieval. Embedding and database work already running is not interrupted. Partial text stays on screen and is labeled incomplete.
+- **API hardening:** authentication, authorization, consistent validation/errors, filename sanitization, and removal of PDF-buffer logging remain necessary before public deployment.
+- **Not built:** hybrid keyword search, reranking, managed tracing, background workers, and deployment automation.
 
 ## Next milestones
 
-1. Reproducible setup, focused tests, and CI.
-2. Reliable ingestion: atomic chunk replacement, failure states, upload cleanup, and safe retries.
-3. Embedding persistence and vector retrieval.
-4. Grounded answers with source references and a small evaluation set.
+1. Make chunk replacement and embedding writes one transaction, and drop the duplicate write.
+2. Confirm stored vectors on a real document, then add an HNSW index.
+3. Authentication, safer upload handling, and orphaned-object cleanup.
+4. A small evaluation set for citation quality.
 
-The immediate goal is a trustworthy MVP. Deployment scaling and advanced AWS infrastructure come after the core pipeline works reliably.
+The immediate goal is a trustworthy MVP. Deployment scaling comes after the core pipeline is reliable.
