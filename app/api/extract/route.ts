@@ -73,38 +73,44 @@ export async function POST(request: Request) {
         );
     }
 
-    // delete the existing chunks if old
-    await prisma.documentChunk.deleteMany({
-        where: {
-            documentId: document.id,
-        },
+    const updatedEmbeddings = await prisma.$transaction(async (tx) => {
+        // delete the existing chunks if old
+        await tx.documentChunk.deleteMany({
+            where: {
+                documentId: document.id,
+            },
+        });
+
+        // create the chunks in the database
+        await tx.documentChunk.createMany({
+            data: chunks.map((chunk) => ({
+                documentId: document.id,
+                chunkIndex: chunk.chunkIndex,
+                content: chunk.content,
+                tokenCount: chunk.tokenCount,
+            })),
+        });
+
+        // persist each embedding
+        let written = 0;
+
+        for (let i = 0; i < chunks.length; i++) {
+            const embedding = `[${embeddings[i].join(",")}]`;
+
+            const updated = await tx.$executeRaw`
+                UPDATE "DocumentChunk"
+                SET "embedding" = ${embedding}::vector
+                WHERE "documentId" = ${document.id}
+                AND "chunkIndex" = ${chunks[i].chunkIndex}
+            `;
+
+            written += updated;
+        }
+
+        return written;
+    }, {
+        timeout: 120000,
     });
-
-    // create the chunks in the database
-    await prisma.documentChunk.createMany({
-        data: chunks.map((chunk) => ({
-            documentId: document.id,
-            chunkIndex: chunk.chunkIndex,
-            content: chunk.content,
-            tokenCount: chunk.tokenCount,
-        })),
-    });
-
-    // persist each embedding
-    let updatedEmbeddings = 0;
-
-    for (let i = 0; i < chunks.length; i++) {
-        const embedding = `[${embeddings[i].join(",")}]`;
-
-        const updated = await prisma.$executeRaw`
-            UPDATE "DocumentChunk"
-            SET "embedding" = ${embedding}::vector
-            WHERE "documentId" = ${document.id}
-            AND "chunkIndex" = ${chunks[i].chunkIndex}
-        `;
-
-        updatedEmbeddings += updated;
-    }
 
     return Response.json({
         success: true,
