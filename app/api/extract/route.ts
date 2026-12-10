@@ -5,9 +5,25 @@ import { chunkText } from "@/lib/chunkTest";
 import { createEmbeddings } from "@/lib/embeddings";
 
 export async function POST(request: Request) {
-    const body = await request.json();
+    let body: unknown;
 
-    const { documentId } = body;
+    try {
+        body = await request.json();
+    } catch {
+        return Response.json(
+            { success: false, message: "Invalid request body" },
+            { status: 400 }
+        );
+    }
+
+    if (!body || typeof body !== "object") {
+        return Response.json(
+            { success: false, message: "Invalid request body" },
+            { status: 400 }
+        );
+    }
+
+    const documentId = "documentId" in body ? body.documentId : undefined;
 
     if(typeof documentId !== "number") {
         return Response.json(
@@ -27,7 +43,14 @@ export async function POST(request: Request) {
             id: documentId,
         },
 
-    });
+    }).catch(() => undefined);
+
+    if (document === undefined) {
+        return Response.json(
+            { success: false, message: "Unable to extract the document" },
+            { status: 500 }
+        );
+    }
     
     if(!document) {
         return Response.json(
@@ -42,38 +65,68 @@ export async function POST(request: Request) {
         );
     }
 
-    const pdfBuffer = await downloadFromS3(document.storagePath);
+    const pdfBuffer = await downloadFromS3(document.storagePath).catch(() => null);
 
-    const parser = new PDFParse({
-        data: pdfBuffer,
-    });
-    
-    const result = await parser.getText();
+    if (pdfBuffer === null) {
+        return Response.json(
+            { success: false, message: "Unable to download the document" },
+            { status: 502 }
+        );
+    }
 
-    await parser.destroy();
+    let text = "";
 
+    try {
+        const parser = new PDFParse({
+            data: pdfBuffer,
+        });
 
-    const chunks = chunkText(result.text, {
-        targetTokens: 500,
-        maxTokens: 600,
-        overlapTokens: 75,
-    });
+        const result = await parser.getText();
+
+        await parser.destroy();
+
+        text = typeof result.text === "string" ? result.text : "";
+    } catch {
+        return Response.json(
+            { success: false, message: "Unable to read text from the PDF" },
+            { status: 422 }
+        );
+    }
+
+    let chunks;
+
+    try {
+        chunks = chunkText(text, {
+            targetTokens: 500,
+            maxTokens: 600,
+            overlapTokens: 75,
+        });
+    } catch {
+        return Response.json(
+            { success: false, message: "Unable to extract the document" },
+            { status: 500 }
+        );
+    }
 
     if (chunks.length === 0) {
-        throw new Error("No chunks were generated");
+        return Response.json(
+            { success: false, message: "The PDF did not contain any text" },
+            { status: 422 }
+        );
     }
     
     const embeddings = await createEmbeddings(
         chunks.map((chunk) => chunk.content)
-    );
+    ).catch(() => null);
     
-    if (embeddings.length !== chunks.length) {
-        throw new Error(
-            `Expected ${chunks.length} embeddings, received ${embeddings.length}`
+    if (!embeddings || embeddings.length !== chunks.length) {
+        return Response.json(
+            { success: false, message: "Unable to create embeddings" },
+            { status: 502 }
         );
     }
 
-    const updatedEmbeddings = await prisma.$transaction(async (tx) => {
+    const saved = await prisma.$transaction(async (tx) => {
         // delete the existing chunks if old
         await tx.documentChunk.deleteMany({
             where: {
@@ -110,7 +163,19 @@ export async function POST(request: Request) {
         return written;
     }, {
         timeout: 120000,
-    });
+    }).then(
+        (count) => ({ ok: true as const, count }),
+        () => ({ ok: false as const })
+    );
+
+    if (!saved.ok) {
+        return Response.json(
+            { success: false, message: "Unable to extract the document" },
+            { status: 500 }
+        );
+    }
+
+    const updatedEmbeddings = saved.count;
 
     return Response.json({
         success: true,
