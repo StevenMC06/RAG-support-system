@@ -98,7 +98,7 @@ npx prisma migrate dev      # apply migrations locally
 npx prisma studio            # inspect data
 ```
 
-## Required environment variables (names only — see `.env`, not committed)
+## Required environment variables (names only — see `.env.example`, not a real `.env`)
 
 - `DATABASE_URL` — Postgres connection string, port `5433` locally.
 - `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,

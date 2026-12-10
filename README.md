@@ -50,7 +50,7 @@ docker compose up -d postgres
 
 `docker compose up -d postgres` starts only the database, on host port 5433, for `npm run dev`. `docker compose up -d --build` also builds and runs the Next.js app on port 3000. Do not run that and `npm run dev` at the same time. Inside Compose the app uses `postgres:5432`, not `localhost:5433`.
 
-Create an untracked `.env` file:
+Copy `.env.example` to an untracked `.env` file:
 
 ```dotenv
 DATABASE_URL=postgresql://rag_user:rag_password@localhost:5433/rag_support
