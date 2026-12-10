@@ -88,3 +88,28 @@ try {
     );
 }
 }
+
+export async function GET() {
+    try {
+        const documents = await prisma.document.findMany({
+            orderBy: { uploadedAt: "desc" },
+        });
+
+        return Response.json({
+            success: true,
+            documents,
+        });
+    } catch (error) {
+        console.error("Document list failed:", error);
+
+        return Response.json(
+            {
+                success: false,
+                error: "Unable to list documents",
+            },
+            {
+                status: 500,
+            }
+        );
+    }
+}

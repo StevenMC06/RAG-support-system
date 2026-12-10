@@ -5,6 +5,13 @@ import { useEffect, useRef, useState } from "react";
 import type { Citation } from "@/lib/chat-events";
 import { consumeChatStream } from "@/lib/chat-stream-client";
 
+type UploadedDocument = {
+  id: number;
+  filename: string;
+  status: string;
+  uploadedAt: string;
+};
+
 type BrowserRequest = {
   controller: AbortController;
   startedAt: number;
@@ -26,12 +33,72 @@ export default function Home() {
   const [phase, setPhase] = useState<"searching" | "answering">("searching");
   const [error, setError] = useState("");
   const [incomplete, setIncomplete] = useState(false);
+  const [documents, setDocuments] = useState<UploadedDocument[]>([]);
+  const [listError, setListError] = useState("");
+  const [uploadError, setUploadError] = useState("");
+  const [uploading, setUploading] = useState(false);
   const active = useRef<BrowserRequest | null>(null);
   const mounted = useRef(true);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  async function loadDocuments() {
+    try {
+      const response = await fetch("/api/upload");
+      const data = await response.json();
+      if (!response.ok || !data.success || !Array.isArray(data.documents)) {
+        throw new Error("list failed");
+      }
+      if (mounted.current) {
+        setDocuments(data.documents);
+        setListError("");
+      }
+    } catch {
+      if (mounted.current) setListError("Could not load documents.");
+    }
+  }
+
+  async function uploadDocument(file: File) {
+    setUploading(true);
+    setUploadError("");
+    const formData = new FormData();
+    formData.set("document", file);
+    try {
+      const response = await fetch("/api/upload", { method: "POST", body: formData });
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        if (mounted.current) setUploadError(typeof data.error === "string" ? data.error : "Upload failed.");
+        return;
+      }
+      if (fileInput.current) fileInput.current.value = "";
+      await loadDocuments();
+    } catch {
+      if (mounted.current) setUploadError("Upload failed.");
+    } finally {
+      if (mounted.current) setUploading(false);
+    }
+  }
 
   useEffect(() => {
     mounted.current = true;
+    let ignore = false;
+    fetch("/api/upload")
+      .then(async (response) => {
+        const data = await response.json();
+        if (!response.ok || !data.success || !Array.isArray(data.documents)) {
+          throw new Error("list failed");
+        }
+        return data.documents as UploadedDocument[];
+      })
+      .then((loaded) => {
+        if (ignore) return;
+        setDocuments(loaded);
+        setListError("");
+      })
+      .catch(() => {
+        if (!ignore) setListError("Could not load documents.");
+      });
     return () => {
+      ignore = true;
       mounted.current = false;
       const run = active.current;
       run?.controller.abort();
@@ -122,8 +189,61 @@ export default function Home() {
       </h1>
 
       <p className="mb-8 text-slate-600 dark:text-slate-300">
-        Ask questions about your uploaded documents.
+        Upload PDFs, then ask questions about the documents that have been extracted.
       </p>
+
+      <section className="mb-10 space-y-4">
+        <h2 className="text-xl font-semibold">Documents</h2>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            const file = fileInput.current?.files?.[0];
+            if (file) void uploadDocument(file);
+          }}
+          className="flex flex-wrap items-center gap-3"
+        >
+          <input
+            ref={fileInput}
+            type="file"
+            accept="application/pdf"
+            aria-label="PDF document"
+            disabled={uploading}
+            className="max-w-full text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-slate-200 file:px-3 file:py-2 file:font-medium file:text-slate-900 hover:file:bg-slate-300 dark:file:bg-slate-800 dark:file:text-slate-100 dark:hover:file:bg-slate-700"
+          />
+          <button
+            type="submit"
+            disabled={uploading}
+            className="rounded-lg bg-blue-600 px-4 py-2 font-medium text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:ring-offset-2 focus:ring-offset-white disabled:cursor-not-allowed disabled:opacity-50 dark:bg-blue-500 dark:hover:bg-blue-400 dark:focus:ring-blue-400 dark:focus:ring-offset-slate-950"
+          >
+            {uploading ? "Uploading..." : "Upload"}
+          </button>
+        </form>
+        <p className="text-sm text-slate-600 dark:text-slate-300">
+          Upload stores the PDF. Extraction is a separate step and is what makes a document searchable.
+        </p>
+        {uploadError && (
+          <p role="status" className="text-slate-600 dark:text-slate-300">{uploadError}</p>
+        )}
+        {listError && (
+          <p role="status" className="text-slate-600 dark:text-slate-300">{listError}</p>
+        )}
+        {documents.length === 0 && !listError ? (
+          <p className="text-sm text-slate-600 dark:text-slate-300">No documents uploaded yet.</p>
+        ) : documents.length > 0 ? (
+          <ul className="divide-y divide-slate-200 rounded-lg border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
+            {documents.map((document) => (
+              <li key={document.id} className="flex flex-wrap items-baseline justify-between gap-2 px-4 py-3 text-sm">
+                <span className="font-medium">{document.filename}</span>
+                <span className="text-slate-600 dark:text-slate-300">
+                  {document.status}
+                  {" · "}
+                  {new Date(document.uploadedAt).toLocaleString()}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </section>
 
       <form
         onSubmit={(event) => {

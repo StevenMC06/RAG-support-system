@@ -1,16 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { documentCreate, uploadedToS3 } = vi.hoisted(() => ({
+const { documentCreate, documentFindMany, uploadedToS3 } = vi.hoisted(() => ({
   documentCreate: vi.fn(),
+  documentFindMany: vi.fn(),
   uploadedToS3: vi.fn(),
 }));
 
 vi.mock("@/lib/s3", () => ({ uploadedToS3 }));
 vi.mock("@/lib/prisma", () => ({
-  prisma: { document: { create: documentCreate } },
+  prisma: { document: { create: documentCreate, findMany: documentFindMany } },
 }));
 
-import { POST } from "./route";
+import { GET, POST } from "./route";
 
 function uploadRequest(file?: File) {
   const formData = new FormData();
@@ -80,6 +81,33 @@ describe("POST /api/upload", () => {
     await expect(response.json()).resolves.toEqual({
       success: false,
       error: "Unable to store the uploaded file",
+    });
+  });
+});
+
+describe("GET /api/upload", () => {
+  beforeEach(() => vi.resetAllMocks());
+
+  it("returns documents newest first", async () => {
+    const documents = [{ id: 2, filename: "b.pdf" }, { id: 1, filename: "a.pdf" }];
+    documentFindMany.mockResolvedValue(documents);
+
+    const response = await GET();
+
+    expect(documentFindMany).toHaveBeenCalledWith({ orderBy: { uploadedAt: "desc" } });
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ success: true, documents });
+  });
+
+  it("returns a safe error when the list fails", async () => {
+    documentFindMany.mockRejectedValue(new Error("database unavailable"));
+
+    const response = await GET();
+
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toEqual({
+      success: false,
+      error: "Unable to list documents",
     });
   });
 });
