@@ -5,7 +5,7 @@
 
 ## Database: Docker Compose PostgreSQL + pgvector
 
-`compose.yaml` defines a single service:
+`compose.yaml` defines the database below, plus an `app` service that builds the Next.js image. `docker compose up -d postgres` starts only the database. `docker compose up -d --build` also starts the app on port 3000.
 
 ```yaml
 services:
@@ -21,6 +21,11 @@ services:
       - "5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rag_user -d rag_support"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
 ```
 
 Key points:
@@ -45,8 +50,9 @@ Key points:
 Start/stop:
 
 ```bash
-docker compose up -d      # start (creates the volume on first run)
-docker compose down       # stop; volume is preserved
+docker compose up -d postgres   # database only (creates the volume on first run)
+docker compose up -d --build    # database and the Next.js app
+docker compose down             # stop; volume is preserved
 ```
 
 ## Prisma

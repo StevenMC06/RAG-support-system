@@ -45,8 +45,10 @@ Prerequisites: a Node.js version supported by the locked Next.js release, npm, D
 git clone https://github.com/StevenMC06/RAG-support-system.git
 cd RAG-support-system
 npm ci
-docker compose up -d
+docker compose up -d postgres
 ```
+
+`docker compose up -d postgres` starts only the database, on host port 5433, for `npm run dev`. `docker compose up -d --build` also builds and runs the Next.js app on port 3000. Do not run that and `npm run dev` at the same time. Inside Compose the app uses `postgres:5432`, not `localhost:5433`.
 
 Create an untracked `.env` file:
 
