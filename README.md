@@ -104,7 +104,7 @@ npm run build
 - **Processing status:** `uploaded` and `processed` track ingestion only. Search only returns chunks whose embedding is non-null.
 - **Streaming:** Stop aborts the browser request and prevents answer generation from starting after a cancelled retrieval. Embedding and database work already running is not interrupted. Partial text stays on screen and is labeled incomplete.
 - **API hardening:** authentication, authorization, consistent validation/errors, filename sanitization, and removal of PDF-buffer logging remain necessary before public deployment.
-- **Not built:** hybrid keyword search, reranking, managed tracing, background workers, and deployment automation.
+- **Not built:** hybrid keyword search, reranking, managed tracing, background workers, Terraform, and Kubernetes. A single EC2 instance with Docker Compose and a reverse proxy is described in [docs/deploy-ec2.md](docs/deploy-ec2.md).
 
 ## Next milestones
 

@@ -30,6 +30,7 @@ documentation/
 - Understand the current state and what to do next → [status.md](status.md)
 - Understand how the system works → [architecture/system-overview.md](architecture/system-overview.md)
 - Run it locally → [operations/local-development.md](operations/local-development.md)
+- Run one instance with Docker Compose → [../docs/deploy-ec2.md](../docs/deploy-ec2.md)
 - AWS/S3 setup and credential handling → [operations/aws-and-s3.md](operations/aws-and-s3.md)
 - Understand *why* something is built the way it is → [adr/](adr/), browse by filename or grep for a keyword
 
