@@ -90,24 +90,6 @@ export async function POST(request: Request) {
         })),
     });
 
-    const values = chunks.map((chunk, i) => {
-        const embedding = `[${embeddings[i].join(",")}]`;
-    
-        return `(${document.id}, ${chunk.chunkIndex}, '${embedding}'::vector)`;
-    });
-    
-    const valuesSql = values.join(",");
-    
-    await prisma.$executeRawUnsafe(`
-        UPDATE "DocumentChunk" AS dc
-        SET "embedding" = updates.embedding
-        FROM (
-            VALUES ${valuesSql}
-        ) AS updates("documentId", "chunkIndex", embedding)
-        WHERE dc."documentId" = updates."documentId"
-          AND dc."chunkIndex" = updates."chunkIndex";
-    `);
-
     // persist each embedding
     let updatedEmbeddings = 0;
 
