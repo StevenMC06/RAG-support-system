@@ -22,8 +22,6 @@ if(!(uploadedFile instanceof File)) {
         error: "No valid file uploaded"
     });
 }
-console.log("POST endpoint hit");
-console.log(uploadedFile);
 
 // - Is a PDF
 

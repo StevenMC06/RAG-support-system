@@ -5,9 +5,25 @@ import { chunkText } from "@/lib/chunkTest";
 import { createEmbeddings } from "@/lib/embeddings";
 
 export async function POST(request: Request) {
-    const body = await request.json();
+    let body: unknown;
 
-    const { documentId } = body;
+    try {
+        body = await request.json();
+    } catch {
+        return Response.json(
+            { success: false, message: "Invalid request body" },
+            { status: 400 }
+        );
+    }
+
+    if (!body || typeof body !== "object") {
+        return Response.json(
+            { success: false, message: "Invalid request body" },
+            { status: 400 }
+        );
+    }
+
+    const documentId = "documentId" in body ? body.documentId : undefined;
 
     if(typeof documentId !== "number") {
         return Response.json(
@@ -27,7 +43,14 @@ export async function POST(request: Request) {
             id: documentId,
         },
 
-    });
+    }).catch(() => undefined);
+
+    if (document === undefined) {
+        return Response.json(
+            { success: false, message: "Unable to extract the document" },
+            { status: 500 }
+        );
+    }
     
     if(!document) {
         return Response.json(
@@ -42,88 +65,117 @@ export async function POST(request: Request) {
         );
     }
 
-    const pdfBuffer = await downloadFromS3(document.storagePath);
-    console.log(pdfBuffer);
+    const pdfBuffer = await downloadFromS3(document.storagePath).catch(() => null);
 
-    const parser = new PDFParse({
-        data: pdfBuffer,
-    });
-    
-    const result = await parser.getText();
+    if (pdfBuffer === null) {
+        return Response.json(
+            { success: false, message: "Unable to download the document" },
+            { status: 502 }
+        );
+    }
 
-    await parser.destroy();
+    let text = "";
 
+    try {
+        const parser = new PDFParse({
+            data: pdfBuffer,
+        });
 
-    const chunks = chunkText(result.text, {
-        targetTokens: 500,
-        maxTokens: 600,
-        overlapTokens: 75,
-    });
+        const result = await parser.getText();
+
+        await parser.destroy();
+
+        text = typeof result.text === "string" ? result.text : "";
+    } catch {
+        return Response.json(
+            { success: false, message: "Unable to read text from the PDF" },
+            { status: 422 }
+        );
+    }
+
+    let chunks;
+
+    try {
+        chunks = chunkText(text, {
+            targetTokens: 500,
+            maxTokens: 600,
+            overlapTokens: 75,
+        });
+    } catch {
+        return Response.json(
+            { success: false, message: "Unable to extract the document" },
+            { status: 500 }
+        );
+    }
 
     if (chunks.length === 0) {
-        throw new Error("No chunks were generated");
+        return Response.json(
+            { success: false, message: "The PDF did not contain any text" },
+            { status: 422 }
+        );
     }
     
     const embeddings = await createEmbeddings(
         chunks.map((chunk) => chunk.content)
-    );
+    ).catch(() => null);
     
-    if (embeddings.length !== chunks.length) {
-        throw new Error(
-            `Expected ${chunks.length} embeddings, received ${embeddings.length}`
+    if (!embeddings || embeddings.length !== chunks.length) {
+        return Response.json(
+            { success: false, message: "Unable to create embeddings" },
+            { status: 502 }
         );
     }
 
-    // delete the existing chunks if old
-    await prisma.documentChunk.deleteMany({
-        where: {
-            documentId: document.id,
-        },
-    });
+    const saved = await prisma.$transaction(async (tx) => {
+        // delete the existing chunks if old
+        await tx.documentChunk.deleteMany({
+            where: {
+                documentId: document.id,
+            },
+        });
 
-    // create the chunks in the database
-    await prisma.documentChunk.createMany({
-        data: chunks.map((chunk) => ({
-            documentId: document.id,
-            chunkIndex: chunk.chunkIndex,
-            content: chunk.content,
-            tokenCount: chunk.tokenCount,
-        })),
-    });
+        // create the chunks in the database
+        await tx.documentChunk.createMany({
+            data: chunks.map((chunk) => ({
+                documentId: document.id,
+                chunkIndex: chunk.chunkIndex,
+                content: chunk.content,
+                tokenCount: chunk.tokenCount,
+            })),
+        });
 
-    const values = chunks.map((chunk, i) => {
-        const embedding = `[${embeddings[i].join(",")}]`;
-    
-        return `(${document.id}, ${chunk.chunkIndex}, '${embedding}'::vector)`;
-    });
-    
-    const valuesSql = values.join(",");
-    
-    await prisma.$executeRawUnsafe(`
-        UPDATE "DocumentChunk" AS dc
-        SET "embedding" = updates.embedding
-        FROM (
-            VALUES ${valuesSql}
-        ) AS updates("documentId", "chunkIndex", embedding)
-        WHERE dc."documentId" = updates."documentId"
-          AND dc."chunkIndex" = updates."chunkIndex";
-    `);
+        // persist each embedding
+        let written = 0;
 
-    // persist each embedding
-    let updatedEmbeddings = 0;
+        for (let i = 0; i < chunks.length; i++) {
+            const embedding = `[${embeddings[i].join(",")}]`;
 
-    for (let i = 0; i < chunks.length; i++) {
-        const embedding = `[${embeddings[i].join(",")}]`;
+            const updated = await tx.$executeRaw`
+                UPDATE "DocumentChunk"
+                SET "embedding" = ${embedding}::vector
+                WHERE "documentId" = ${document.id}
+                AND "chunkIndex" = ${chunks[i].chunkIndex}
+            `;
 
-        const updated = await prisma.$executeRaw`
-            UPDATE "DocumentChunk"
-            SET "embedding" = ${embedding}::vector
-            WHERE "documentId" = ${document.id}
-            AND "chunkIndex" = ${chunks[i].chunkIndex}
-        `;
+            written += updated;
+        }
 
-        updatedEmbeddings += updated;
+        return written;
+    }, {
+        timeout: 120000,
+    }).then(
+        (count) => ({ ok: true as const, count }),
+        () => ({ ok: false as const })
+    );
+
+    if (!saved.ok) {
+        return Response.json(
+            { success: false, message: "Unable to extract the document" },
+            { status: 500 }
+        );
     }
+
+    const updatedEmbeddings = saved.count;
 
     return Response.json({
         success: true,
