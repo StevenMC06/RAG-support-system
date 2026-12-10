@@ -43,7 +43,6 @@ export async function POST(request: Request) {
     }
 
     const pdfBuffer = await downloadFromS3(document.storagePath);
-    console.log(pdfBuffer);
 
     const parser = new PDFParse({
         data: pdfBuffer,
