@@ -86,6 +86,24 @@ describe("POST /api/upload", () => {
     });
   });
 
+  it("rejects a PDF larger than 10 MB", async () => {
+    const file = new File(
+      [new Uint8Array(10 * 1024 * 1024 + 1)],
+      "big.pdf",
+      { type: "application/pdf" }
+    );
+
+    const response = await POST(uploadRequest(file));
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      success: false,
+      error: "Exceeds max size",
+    });
+    expect(uploadedToS3).not.toHaveBeenCalled();
+    expect(documentCreate).not.toHaveBeenCalled();
+  });
+
   it("uploads a valid PDF and persists its metadata", async () => {
     const file = new File(["pdf content"], "guide.pdf", { type: "application/pdf" });
     uploadedToS3.mockResolvedValue("documents/guide.pdf");

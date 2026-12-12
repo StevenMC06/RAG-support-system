@@ -1,6 +1,6 @@
 # Ingestion pipeline
 
-**Last verified against repository:** 2026-09-01
+**Last verified against repository:** 2026-12-12
 
 Covers everything from `POST /api/upload` through chunk persistence. See
 [retrieval-pipeline.md](retrieval-pipeline.md) for what happens after
@@ -22,15 +22,13 @@ Implementation: `app/api/upload/route.ts`, `lib/s3.ts`.
    ([ADR-009](../adr/009-unique-prefixed-s3-keys.md)), then create the
    `Document` row **only after** the S3 upload succeeds
    ([ADR-008](../adr/008-s3-upload-before-db-row.md)).
+   `Document.filename` is the sanitized display name. The S3 key stays the
+   UUID from `uploadedToS3` and does not use the client filename.
 4. Returns `{ success: true, document }` or a 4xx/5xx error.
 
-**Open question, not yet resolved in code:** the archived handoff notes
-described filename sanitization as an implemented safeguard ("the user
-explicitly caught issues caused by dots/filename splitting"), but the
-current route stores `uploadedFile.name` directly as `Document.filename`
-with no sanitization step. Confirm whether this was lost in a refactor or
-was never actually landed, and either implement it or correct the ADR
-record. Tracked in [status.md](../status.md).
+`sanitizeStoredFilename` removes `/` and `\`, removes control characters
+(U+0000–U+001F and U+007F–U+009F), trims, and caps the result at 255
+Unicode code points. An empty result is stored as `document.pdf`.
 
 ## `POST /api/extract`
 
@@ -64,16 +62,13 @@ Steps:
 7. Batch-embed all chunk texts in one OpenAI call
    (`createEmbeddings`, `text-embedding-3-small`, 1,536 dimensions).
 8. Throw if `embeddings.length !== chunks.length`.
-9. Delete any existing `DocumentChunk` rows for this document, then
-   `createMany` the fresh chunks — reprocessing is intentionally
-   idempotent.
+9. In one transaction, delete any existing `DocumentChunk` rows for this
+   document, `createMany` the fresh chunks, then write each embedding with
+   a parameterized `UPDATE ... SET "embedding" = ...::vector`. Reprocessing
+   is intentionally idempotent.
 
-**Current gap:** step 9 does not write the `embedding` column. The
-computed `embeddings` array is checked for length but never persisted.
-Prisma represents `pgvector` as `Unsupported("vector(1536)")`, so it can't
-be included in a normal `createMany` call — it needs a parameterized raw
-SQL statement after the rows exist. See [status.md](../status.md) for the
-exact next step and the verification query to run once it's fixed.
+Prisma represents `pgvector` as `Unsupported("vector(1536)")`, so the
+vector is written with that `UPDATE` rather than inside `createMany`.
 
 ## Data model
 
