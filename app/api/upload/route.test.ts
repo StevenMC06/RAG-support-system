@@ -177,7 +177,10 @@ describe("GET /api/upload", () => {
 
     const response = await GET();
 
-    expect(documentFindMany).toHaveBeenCalledWith({ orderBy: { uploadedAt: "desc" } });
+    expect(documentFindMany).toHaveBeenCalledWith({
+      orderBy: { uploadedAt: "desc" },
+      take: 100,
+    });
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({ success: true, documents });
   });

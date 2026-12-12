@@ -124,6 +124,7 @@ export async function GET() {
     try {
         const documents = await prisma.document.findMany({
             orderBy: { uploadedAt: "desc" },
+            take: 100,
         });
 
         return Response.json({
