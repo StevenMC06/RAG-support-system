@@ -4,7 +4,21 @@ import { prisma } from "@/lib/prisma";
 export async function POST(request: Request) {
     // TODO: 
 // 1. Parse the form data
-const formData = await request.formData()
+let formData: FormData;
+
+try {
+    formData = await request.formData();
+} catch {
+    return Response.json(
+        {
+            success: false,
+            error: "Invalid request body",
+        },
+        {
+            status: 400,
+        }
+    );
+}
 
 // 2. Extract the uploaded file
 

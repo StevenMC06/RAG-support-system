@@ -26,6 +26,42 @@ function uploadRequest(file?: File) {
 describe("POST /api/upload", () => {
   beforeEach(() => vi.resetAllMocks());
 
+  it("returns 400 when the body is not form data", async () => {
+    const response = await POST(
+      new Request("http://localhost/api/upload", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      })
+    );
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      success: false,
+      error: "Invalid request body",
+    });
+    expect(uploadedToS3).not.toHaveBeenCalled();
+    expect(documentCreate).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 when the multipart body is malformed", async () => {
+    const response = await POST(
+      new Request("http://localhost/api/upload", {
+        method: "POST",
+        headers: { "content-type": "multipart/form-data; boundary=----bad" },
+        body: "this is not multipart",
+      })
+    );
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      success: false,
+      error: "Invalid request body",
+    });
+    expect(uploadedToS3).not.toHaveBeenCalled();
+    expect(documentCreate).not.toHaveBeenCalled();
+  });
+
   it("rejects a missing file without persisting anything", async () => {
     const response = await POST(uploadRequest());
 
