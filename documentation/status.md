@@ -1,14 +1,14 @@
 # Current status
 
-## Update: 2026-12-09
+## Update: 2026-12-12
 
-`app/api/extract/route.ts` writes embeddings. After it inserts chunk rows, it runs two updates for each vector: a string-built `UPDATE`, then a parameterized `UPDATE`. Both set `DocumentChunk.embedding`. Search and cited chat read that column. There is still no HNSW index, and chunk replacement plus the two writes are not one transaction.
+`app/api/extract/route.ts` writes embeddings. Chunk replacement and a single parameterized `UPDATE` per vector run in one transaction. Search and cited chat read `DocumentChunk.embedding`. There is still no HNSW index.
 
 This is a reading of the code and tests, not a new live check against Postgres or the model provider. The September note below that said embeddings were computed but not stored was wrong once those writes landed. It has been corrected.
 
-Ingestion still has duplicate vector writes and nontransactional replacement. Hybrid search, managed tracing, reranking, and routing are planned. See [request timing](operations/request-timing.md), [streaming chat](operations/streaming-chat.md), and the [platform roadmap](architecture/platform-roadmap.md).
+Hybrid search, managed tracing, reranking, and routing are planned. See [request timing](operations/request-timing.md), [streaming chat](operations/streaming-chat.md), and the [platform roadmap](architecture/platform-roadmap.md).
 
-**Last verified against repository:** 2026-12-09 (extract route, retrieval SQL, and `prisma/migrations/20260809224012_add_chunk_embedding`).
+**Last verified against repository:** 2026-12-12 (extract route, retrieval SQL, and `prisma/migrations/20260809224012_add_chunk_embedding`).
 
 This file changes often. Decisions belong in `adr/`; this file is "where we are right now."
 
@@ -18,7 +18,6 @@ Upload, extraction, chunking, embedding writes, vector search, and cited chat ar
 
 What is not done:
 
-- The two embedding updates should become one parameterized write inside the same transaction as the chunk replacement.
 - A live query should confirm `embedding IS NOT NULL` on a real document before adding an HNSW index.
 - Authentication, orphaned S3 cleanup, and an evaluation set are still open.
 
@@ -32,7 +31,6 @@ Found while restructuring documentation on 2026-09-01 — resolve by fixing the 
 
 ## Known technical debt (tracked, not urgent)
 
-- **Duplicate embedding writes.** Extraction updates each vector twice, and the first statement builds SQL from the vector text. Prefer the parameterized statement only, inside a transaction with the chunk replace.
 - **Orphaned S3 objects.** If S3 upload succeeds but the Prisma insert fails, the S3 object is never cleaned up. No compensation/reconciliation step exists yet. See [ADR-008](adr/008-s3-upload-before-db-row.md).
 - **Overly broad IAM policy.** The backend's IAM identity still uses `AmazonS3FullAccess` instead of a bucket-scoped custom policy. See [ADR-016](adr/016-iam-least-privilege-private-s3.md) and [operations/aws-and-s3.md](operations/aws-and-s3.md).
 
