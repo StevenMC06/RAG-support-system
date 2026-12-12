@@ -29,6 +29,7 @@ describe("POST /api/upload", () => {
   it("rejects a missing file without persisting anything", async () => {
     const response = await POST(uploadRequest());
 
+    expect(response.status).toBe(400);
     await expect(response.json()).resolves.toEqual({
       success: false,
       error: "No valid file uploaded",
