@@ -116,7 +116,9 @@ describe("POST /api/upload", () => {
     const response = await POST(uploadRequest(file));
 
     expect(file.name).toBe(originalName);
-    expect(uploadedToS3).toHaveBeenCalledWith(file);
+    expect(uploadedToS3).toHaveBeenCalledWith(
+      expect.objectContaining({ name: originalName, type: "application/pdf" })
+    );
     expect(documentCreate).toHaveBeenCalledWith({
       data: {
         filename: "....secretguide.pdf",
@@ -150,7 +152,9 @@ describe("POST /api/upload", () => {
     expect(documentCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({ filename: "document.pdf" }),
     });
-    expect(uploadedToS3).toHaveBeenLastCalledWith(blankFile);
+    expect(uploadedToS3).toHaveBeenLastCalledWith(
+      expect.objectContaining({ name: blankFile.name, type: "application/pdf" })
+    );
   });
 
   it("returns a safe error when storage fails", async () => {
