@@ -14,8 +14,7 @@ export async function uploadedToS3(file: File) {
     const bytes = await file.arrayBuffer();
     const buffer = Buffer.from(bytes);
 
-    const extension = file.name.split(".").pop() ?? "pdf";
-    const key = `${randomUUID()}.${extension}`;
+    const key = `${randomUUID()}.pdf`;
     // upload to s3
     await s3.send(
         new PutObjectCommand({

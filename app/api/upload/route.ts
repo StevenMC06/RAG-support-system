@@ -20,6 +20,9 @@ if(!(uploadedFile instanceof File)) {
     {
         success: false,
         error: "No valid file uploaded"
+    },
+    {
+        status: 400,
     });
 }
 
