@@ -1,5 +1,21 @@
 import { uploadedToS3 } from "@/lib/s3";
 import { prisma } from "@/lib/prisma";
+
+const MAX_STORED_FILENAME_LENGTH = 255;
+const DEFAULT_STORED_FILENAME = "document.pdf";
+
+function sanitizeStoredFilename(name: string): string {
+    const stripped = name
+        .replace(/[/\\]/g, "")
+        .replace(/[\u0000-\u001F\u007F-\u009F]/g, "")
+        .trim();
+    const capped = Array.from(stripped)
+        .slice(0, MAX_STORED_FILENAME_LENGTH)
+        .join("");
+
+    return capped || DEFAULT_STORED_FILENAME;
+}
+
 // receive request
 export async function POST(request: Request) {
     // TODO: 
@@ -77,7 +93,7 @@ try {
 
     const document = await prisma.document.create({
         data: {
-            filename: uploadedFile.name,
+            filename: sanitizeStoredFilename(uploadedFile.name),
             storagePath: s3Key,
             fileType: uploadedFile.type,
             fileSize: uploadedFile.size,

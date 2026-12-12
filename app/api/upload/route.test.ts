@@ -107,6 +107,52 @@ describe("POST /api/upload", () => {
     await expect(response.json()).resolves.toEqual({ success: true, document });
   });
 
+  it("sanitizes the stored filename without changing the S3 upload", async () => {
+    const originalName = "..\\..\\sec\u0000ret/guide.pdf";
+    const file = new File(["pdf content"], originalName, { type: "application/pdf" });
+    uploadedToS3.mockResolvedValue("uuid.pdf");
+    documentCreate.mockResolvedValue({ id: 3, filename: "....secretguide.pdf" });
+
+    const response = await POST(uploadRequest(file));
+
+    expect(file.name).toBe(originalName);
+    expect(uploadedToS3).toHaveBeenCalledWith(file);
+    expect(documentCreate).toHaveBeenCalledWith({
+      data: {
+        filename: "....secretguide.pdf",
+        storagePath: "uuid.pdf",
+        fileType: "application/pdf",
+        fileSize: file.size,
+        status: "uploaded",
+      },
+    });
+    expect(response.status).toBe(200);
+  });
+
+  it("caps a long filename and replaces an empty one", async () => {
+    const longName = `${"a".repeat(300)}.pdf`;
+    const longFile = new File(["pdf"], longName, { type: "application/pdf" });
+    uploadedToS3.mockResolvedValue("uuid.pdf");
+    documentCreate.mockResolvedValue({ id: 1 });
+
+    await POST(uploadRequest(longFile));
+
+    expect(documentCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        filename: Array.from(longName).slice(0, 255).join(""),
+      }),
+    });
+
+    documentCreate.mockClear();
+    const blankFile = new File(["pdf"], "/// \u0000\u007f ", { type: "application/pdf" });
+    await POST(uploadRequest(blankFile));
+
+    expect(documentCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({ filename: "document.pdf" }),
+    });
+    expect(uploadedToS3).toHaveBeenLastCalledWith(blankFile);
+  });
+
   it("returns a safe error when storage fails", async () => {
     uploadedToS3.mockRejectedValue(new Error("S3 unavailable"));
 
