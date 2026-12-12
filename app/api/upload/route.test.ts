@@ -26,6 +26,42 @@ function uploadRequest(file?: File) {
 describe("POST /api/upload", () => {
   beforeEach(() => vi.resetAllMocks());
 
+  it("returns 400 when the body is not form data", async () => {
+    const response = await POST(
+      new Request("http://localhost/api/upload", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      })
+    );
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      success: false,
+      error: "Invalid request body",
+    });
+    expect(uploadedToS3).not.toHaveBeenCalled();
+    expect(documentCreate).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 when the multipart body is malformed", async () => {
+    const response = await POST(
+      new Request("http://localhost/api/upload", {
+        method: "POST",
+        headers: { "content-type": "multipart/form-data; boundary=----bad" },
+        body: "this is not multipart",
+      })
+    );
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      success: false,
+      error: "Invalid request body",
+    });
+    expect(uploadedToS3).not.toHaveBeenCalled();
+    expect(documentCreate).not.toHaveBeenCalled();
+  });
+
   it("rejects a missing file without persisting anything", async () => {
     const response = await POST(uploadRequest());
 
@@ -71,6 +107,56 @@ describe("POST /api/upload", () => {
     await expect(response.json()).resolves.toEqual({ success: true, document });
   });
 
+  it("sanitizes the stored filename without changing the S3 upload", async () => {
+    const originalName = "..\\..\\sec\u0000ret/guide.pdf";
+    const file = new File(["pdf content"], originalName, { type: "application/pdf" });
+    uploadedToS3.mockResolvedValue("uuid.pdf");
+    documentCreate.mockResolvedValue({ id: 3, filename: "....secretguide.pdf" });
+
+    const response = await POST(uploadRequest(file));
+
+    expect(file.name).toBe(originalName);
+    expect(uploadedToS3).toHaveBeenCalledWith(
+      expect.objectContaining({ name: originalName, type: "application/pdf" })
+    );
+    expect(documentCreate).toHaveBeenCalledWith({
+      data: {
+        filename: "....secretguide.pdf",
+        storagePath: "uuid.pdf",
+        fileType: "application/pdf",
+        fileSize: file.size,
+        status: "uploaded",
+      },
+    });
+    expect(response.status).toBe(200);
+  });
+
+  it("caps a long filename and replaces an empty one", async () => {
+    const longName = `${"a".repeat(300)}.pdf`;
+    const longFile = new File(["pdf"], longName, { type: "application/pdf" });
+    uploadedToS3.mockResolvedValue("uuid.pdf");
+    documentCreate.mockResolvedValue({ id: 1 });
+
+    await POST(uploadRequest(longFile));
+
+    expect(documentCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        filename: Array.from(longName).slice(0, 255).join(""),
+      }),
+    });
+
+    documentCreate.mockClear();
+    const blankFile = new File(["pdf"], "/// \u0000\u007f ", { type: "application/pdf" });
+    await POST(uploadRequest(blankFile));
+
+    expect(documentCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({ filename: "document.pdf" }),
+    });
+    expect(uploadedToS3).toHaveBeenLastCalledWith(
+      expect.objectContaining({ name: blankFile.name, type: "application/pdf" })
+    );
+  });
+
   it("returns a safe error when storage fails", async () => {
     uploadedToS3.mockRejectedValue(new Error("S3 unavailable"));
 
@@ -95,7 +181,10 @@ describe("GET /api/upload", () => {
 
     const response = await GET();
 
-    expect(documentFindMany).toHaveBeenCalledWith({ orderBy: { uploadedAt: "desc" } });
+    expect(documentFindMany).toHaveBeenCalledWith({
+      orderBy: { uploadedAt: "desc" },
+      take: 100,
+    });
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({ success: true, documents });
   });
