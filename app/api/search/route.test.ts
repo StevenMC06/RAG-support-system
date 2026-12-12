@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { retrieveChunks } = vi.hoisted(() => ({
   retrieveChunks: vi.fn(),
@@ -10,6 +10,7 @@ import { POST } from "./route";
 
 describe("POST /api/search", () => {
   beforeEach(() => vi.resetAllMocks());
+  afterEach(() => vi.restoreAllMocks());
 
   it("rejects an empty question before retrieval", async () => {
     const response = await POST(
@@ -49,12 +50,14 @@ describe("POST /api/search", () => {
   });
 
   it("returns a safe error when retrieval fails", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     retrieveChunks.mockRejectedValue(new Error("database unavailable"));
+    const question = "secret-question-text";
 
     const response = await POST(
       new Request("http://localhost/api/search", {
         method: "POST",
-        body: JSON.stringify({ question: "Question" }),
+        body: JSON.stringify({ question }),
       })
     );
 
@@ -63,5 +66,26 @@ describe("POST /api/search", () => {
       success: false,
       message: "Search failed",
     });
+    expect(errorSpy).toHaveBeenCalled();
+    expect(errorSpy.mock.calls.flat().join(" ")).not.toContain(question);
+  });
+
+  it("returns 400 when the body is not JSON", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const response = await POST(
+      new Request("http://localhost/api/search", {
+        method: "POST",
+        body: "{",
+      })
+    );
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      success: false,
+      message: "Invalid request body",
+    });
+    expect(retrieveChunks).not.toHaveBeenCalled();
+    expect(errorSpy).not.toHaveBeenCalled();
   });
 });

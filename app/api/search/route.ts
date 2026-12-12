@@ -4,8 +4,18 @@ import { retrieveChunks } from "@/lib/retrieval";
 
 export async function POST(request: Request) {
   return timeRequest("POST /api/search", async (trace) => {
+    let body: { question?: unknown };
+
     try {
-      const body = await request.json();
+      body = await request.json();
+    } catch {
+      return Response.json(
+        { success: false, message: "Invalid request body" },
+        { status: 400 }
+      );
+    }
+
+    try {
       const question = body.question;
 
       // 1. Validate user input
@@ -29,7 +39,9 @@ export async function POST(request: Request) {
         question: question.trim(),
         results,
       });
-    } catch {
+    } catch (error) {
+      console.error("Search failed:", error);
+
       return Response.json(
         { success: false, message: "Search failed" },
         { status: 500 }
