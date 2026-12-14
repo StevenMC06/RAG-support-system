@@ -10,7 +10,7 @@ would let a later upload silently overwrite an earlier object.
 ## Decision
 
 Generate the S3 key with `crypto.randomUUID()` rather than using the
-original filename, e.g. `${randomUUID()}.${extension}` (see
+original filename, e.g. `<uuid>.pdf` (`${randomUUID()}.${extension}`) (see
 `uploadedToS3` in `lib/s3.ts`). The original filename is stored separately
 as metadata (`Document.filename`).
 

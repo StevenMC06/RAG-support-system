@@ -75,7 +75,12 @@ async function streamingPost(request: Request) {
 
   try {
     if (cancelled) return json({ success: false, message: "Request cancelled" }, 499);
-    const body = await request.json();
+    let body;
+    try { body = await request.json(); } catch {
+      if (cancelled) return json({ success: false, message: "Request cancelled" }, 499);
+      finish("failure", 400);
+      return json({ success: false, message: "Invalid request body" }, 400);
+    }
     if (cancelled) return json({ success: false, message: "Request cancelled" }, 499);
     if (!validQuestion(body?.question)) {
       finish("failure", 400);
@@ -173,7 +178,10 @@ export async function POST(request: Request) {
   if (wantsStream(request)) return streamingPost(request);
   return timeRequest("POST /api/chat", async (trace) => {
     try {
-      const body = await request.json();
+      let body;
+      try { body = await request.json(); } catch {
+        return Response.json({ success: false, message: "Invalid request body" }, { status: 400 });
+      }
       if (!validQuestion(body?.question)) {
         return Response.json({ success: false, message: "Invalid question" }, { status: 400 });
       }
