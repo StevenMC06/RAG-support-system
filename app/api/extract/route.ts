@@ -4,6 +4,10 @@ import { PDFParse } from "pdf-parse";
 import { chunkText } from "@/lib/chunkTest";
 import { createEmbeddings } from "@/lib/embeddings";
 
+function logError(stage: string, error: unknown) {
+    console.error(`${stage}: ${error instanceof Error ? error.message : String(error)}`);
+}
+
 export async function POST(request: Request) {
     let body: unknown;
 
@@ -43,7 +47,7 @@ export async function POST(request: Request) {
             id: documentId,
         },
 
-    }).catch(() => undefined);
+    }).catch((error) => { logError("Document lookup failed", error); return undefined; });
 
     if (document === undefined) {
         return Response.json(
@@ -65,7 +69,7 @@ export async function POST(request: Request) {
         );
     }
 
-    const pdfBuffer = await downloadFromS3(document.storagePath).catch(() => null);
+    const pdfBuffer = await downloadFromS3(document.storagePath).catch((error) => { logError("S3 download failed", error); return null; });
 
     if (pdfBuffer === null) {
         return Response.json(
@@ -117,7 +121,7 @@ export async function POST(request: Request) {
     
     const embeddings = await createEmbeddings(
         chunks.map((chunk) => chunk.content)
-    ).catch(() => null);
+    ).catch((error) => { logError("Embedding creation failed", error); return null; });
     
     if (!embeddings || embeddings.length !== chunks.length) {
         return Response.json(
@@ -165,7 +169,7 @@ export async function POST(request: Request) {
         timeout: 120000,
     }).then(
         (count) => ({ ok: true as const, count }),
-        () => ({ ok: false as const })
+        (error) => { logError("Chunk save failed", error); return { ok: false as const }; }
     );
 
     if (!saved.ok) {

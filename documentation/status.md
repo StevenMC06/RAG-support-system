@@ -26,7 +26,7 @@ What is not done:
 Found while restructuring documentation on 2026-09-01 — resolve by fixing the code, or by correcting the record if the description was simply wrong:
 
 - **Filename sanitization.** Resolved: `app/api/upload/route.ts` sanitizes the stored display name (path separators and control characters removed, length capped at 255, empty result replaced with `document.pdf`). The S3 key is unchanged.
-- **S3 key prefix.** ADR-009 (and the archived log) describe a `documents/<uuid>.pdf`-style prefixed key. The current `lib/s3.ts` produces `<uuid>.pdf` with no prefix. Functionally fine (still unique), but worth deciding deliberately if a prefix is wanted.
+- **S3 key prefix.** ADR-009 and `lib/s3.ts` use `<uuid>.pdf` with no prefix; the archived log records an earlier proposal. Functionally fine (still unique), but worth deciding deliberately if a prefix is wanted.
 - **`container_name` in `compose.yaml`.** ADR-013 prefers letting Compose manage container names; `compose.yaml` sets `container_name: rag-postgres` explicitly. Not necessarily wrong, but an undecided deviation — see [ADR-013](adr/013-compose-managed-names-and-volumes.md).
 
 ## Known technical debt (tracked, not urgent)

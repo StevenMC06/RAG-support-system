@@ -37,6 +37,15 @@ describe("POST /api/chat", () => {
 
   beforeEach(() => vi.resetAllMocks());
 
+  it.each(["application/json", "text/event-stream"])("rejects malformed JSON for %s", async accept => {
+    const response = await POST(new Request("http://localhost/api/chat", {
+      method: "POST", headers: { Accept: accept }, body: "{",
+    }));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ success: false, message: "Invalid request body" });
+    expect(retrieveChunks).not.toHaveBeenCalled();
+  });
+
   it("rejects a malformed question before calling dependencies", async () => {
     const response = await POST(
       new Request("http://localhost/api/chat", {

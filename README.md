@@ -7,7 +7,7 @@ A document-backed support prototype. It stores source PDFs, extracts and chunks 
 ## Current capabilities
 
 - Accept PDFs up to 10 MB through `POST /api/upload`.
-- Store source files in AWS S3 under UUID-based keys and metadata in PostgreSQL.
+- Store source files in AWS S3 under unprefixed UUID-based keys such as `<uuid>.pdf` and metadata in PostgreSQL.
 - Extract PDF text through `POST /api/extract`.
 - Split text with the `cl100k_base` tokenizer: 500 target tokens, 600 maximum, and 75 overlap tokens.
 - During extraction, create `text-embedding-3-small` embeddings and write them to `DocumentChunk.embedding` (`vector(1536)`).
@@ -27,7 +27,9 @@ flowchart TD
   Extract --> Parse[PDF parsing and token chunking]
   Parse --> Embed[Embedding]
   Embed --> DB
+  Extract --> Logs[Stage error messages]
   Client --> Chat[Chat API]
+  Chat --> Validate[Validate JSON and question]
   Chat --> Search[Vector search]
   Search --> DB
   Chat --> Model[Answer model]
