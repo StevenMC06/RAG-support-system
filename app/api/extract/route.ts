@@ -29,7 +29,7 @@ export async function POST(request: Request) {
 
     const documentId = "documentId" in body ? body.documentId : undefined;
 
-    if(typeof documentId !== "number") {
+    if(typeof documentId !== "number" || !Number.isInteger(documentId)) {
         return Response.json(
             {
                 success: false,
@@ -85,11 +85,12 @@ export async function POST(request: Request) {
             data: pdfBuffer,
         });
 
-        const result = await parser.getText();
-
-        await parser.destroy();
-
-        text = typeof result.text === "string" ? result.text : "";
+        try {
+            const result = await parser.getText();
+            text = typeof result.text === "string" ? result.text : "";
+        } finally {
+            await parser.destroy();
+        }
     } catch {
         return Response.json(
             { success: false, message: "Unable to read text from the PDF" },
