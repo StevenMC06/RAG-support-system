@@ -26,7 +26,8 @@ flowchart TD
   S3 --> Extract
   Extract --> Parse[PDF parsing and token chunking]
   Parse --> Embed[Embedding]
-  Embed --> DB
+  Embed --> Replace[Transaction: replace chunks and write vectors]
+  Replace --> DB
   Extract --> Logs[Stage error messages]
   Client --> Chat[Chat API]
   Chat --> Validate[Validate JSON and question]
@@ -100,7 +101,7 @@ npm run build
 
 - **UUID object keys** avoid filename collisions; they do not deduplicate retries.
 - **Token-based chunking** makes chunk size explicit for embedding inputs. Chunk quality and overlap still need retrieval evaluation.
-- **Embedding writes** happen inside extraction. Each vector is written twice (a string-built update, then a parameterized update). Chunk deletion, insert, and vector updates are not one transaction. Concurrent extraction and interrupted retries can leave a document half-updated.
+- **Embedding writes** happen inside extraction. Chunk deletion, insertion, and vector updates run in one database transaction, with one parameterized update per vector.
 - **No similarity index yet.** Search orders by cosine distance (`<=>`) without an HNSW index. That is fine for a small local corpus and will not stay fine as the table grows. Add the index only after confirming vectors in a live database.
 - **Cross-service recovery:** S3 upload can succeed while metadata creation fails, leaving an orphaned object. Cleanup and idempotency are planned.
 - **Processing status:** `uploaded` and `processed` track ingestion only. Search only returns chunks whose embedding is non-null.
@@ -110,9 +111,8 @@ npm run build
 
 ## Next milestones
 
-1. Make chunk replacement and embedding writes one transaction, and drop the duplicate write.
-2. Confirm stored vectors on a real document, then add an HNSW index.
-3. Authentication, safer upload handling, and orphaned-object cleanup.
-4. A small evaluation set for citation quality.
+1. Confirm stored vectors on a real document, then add an HNSW index.
+2. Authentication, safer upload handling, and orphaned-object cleanup.
+3. A small evaluation set for citation quality.
 
 The immediate goal is a trustworthy MVP. Deployment scaling comes after the core pipeline is reliable.
