@@ -13,13 +13,20 @@ import { GET } from "./route";
 describe("GET /api/health", () => {
   beforeEach(() => vi.resetAllMocks());
 
-  it("reports ok when the database answers", async () => {
-    queryRaw.mockResolvedValue([{ "?column?": 1 }]);
+  it("reports ok when the database has pgvector", async () => {
+    queryRaw.mockResolvedValue([{ installed: true }]);
 
     const response = await GET();
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({ ok: true });
+  });
+
+  it("reports unavailable when pgvector is missing", async () => {
+    queryRaw.mockResolvedValue([{ installed: false }]);
+    const response = await GET();
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toEqual({ ok: false });
   });
 
   it("reports unavailable when the database check fails", async () => {

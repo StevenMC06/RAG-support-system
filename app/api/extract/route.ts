@@ -165,6 +165,15 @@ export async function POST(request: Request) {
             written += updated;
         }
 
+        if (written !== chunks.length) {
+            throw new Error("Failed to save all embeddings");
+        }
+
+        await tx.document.update({
+            where: { id: document.id },
+            data: { status: "processed" },
+        });
+
         return written;
     }, {
         timeout: 120000,

@@ -26,7 +26,7 @@ flowchart TD
   S3 --> Extract
   Extract --> Parse[PDF parsing and token chunking]
   Parse --> Embed[Embedding]
-  Embed --> Replace[Transaction: replace chunks and write vectors]
+  Embed --> Replace[Transaction: replace chunks, write vectors, mark processed]
   Replace --> DB
   Extract --> Logs[Stage error messages]
   Client --> Chat[Chat API]
@@ -63,6 +63,8 @@ AWS_ACCESS_KEY_ID=your-development-access-key
 AWS_SECRET_ACCESS_KEY=your-development-secret-key
 OPENAI_API_KEY=your-openai-api-key
 ```
+
+For an EC2 instance role or a local AWS profile, omit the static access keys so the AWS SDK can use its default credential provider chain.
 
 The database credentials match the local Compose configuration and are for local development only. Never commit real AWS or OpenAI credentials. `lib/embeddings.ts` reads `OPENAI_API_KEY`. The chat route uses the OpenAI SDK default for the same variable.
 
@@ -104,7 +106,7 @@ npm run build
 - **Embedding writes** happen inside extraction. Chunk deletion, insertion, and vector updates run in one database transaction, with one parameterized update per vector.
 - **No similarity index yet.** Search orders by cosine distance (`<=>`) without an HNSW index. That is fine for a small local corpus and will not stay fine as the table grows. Add the index only after confirming vectors in a live database.
 - **Cross-service recovery:** S3 upload can succeed while metadata creation fails, leaving an orphaned object. Cleanup and idempotency are planned.
-- **Processing status:** `uploaded` and `processed` track ingestion only. Search only returns chunks whose embedding is non-null.
+- **Processing status:** `uploaded` is set on upload; `processed` is set in the chunk replacement transaction after vectors are written. Failed extraction keeps the previous status. Search only returns chunks whose embedding is non-null.
 - **Streaming:** Stop aborts the browser request and prevents answer generation from starting after a cancelled retrieval. Embedding and database work already running is not interrupted. Partial text stays on screen and is labeled incomplete.
 - **API hardening:** authentication, authorization, consistent validation/errors, and removal of PDF-buffer logging remain necessary before public deployment.
 - **Not built:** hybrid keyword search, reranking, managed tracing, background workers, Terraform, and Kubernetes. A single EC2 instance with Docker Compose and a reverse proxy is described in [docs/deploy-ec2.md](docs/deploy-ec2.md).
