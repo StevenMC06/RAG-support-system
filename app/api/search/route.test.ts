@@ -12,6 +12,13 @@ describe("POST /api/search", () => {
   beforeEach(() => vi.resetAllMocks());
   afterEach(() => vi.restoreAllMocks());
 
+  it("rejects a null body before retrieval", async () => {
+    const response = await POST(new Request("http://localhost/api/search", { method: "POST", body: "null" }));
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ success: false, message: "Invalid question" });
+    expect(retrieveChunks).not.toHaveBeenCalled();
+  });
+
   it("rejects an empty question before retrieval", async () => {
     const response = await POST(
       new Request("http://localhost/api/search", {

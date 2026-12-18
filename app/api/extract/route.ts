@@ -120,18 +120,25 @@ export async function POST(request: Request) {
         );
     }
     
-    const embeddings = await createEmbeddings(
-        chunks.map((chunk) => chunk.content)
-    ).catch((error) => { logError("Embedding creation failed", error); return null; });
-    
-    if (!embeddings || embeddings.length !== chunks.length) {
-        return Response.json(
-            { success: false, message: "Unable to create embeddings" },
-            { status: 502 }
-        );
-    }
-
     const saved = await prisma.$transaction(async (tx) => {
+        const lock = await tx.$queryRaw<{ acquired: boolean }[]>`
+            SELECT pg_try_advisory_xact_lock(72841, ${document.id}) AS acquired
+        `;
+        if (!lock[0]?.acquired) return { kind: "busy" as const };
+
+        const embeddings: number[][] = [];
+        try {
+            for (let i = 0; i < chunks.length; i += 64) {
+                const batch = chunks.slice(i, i + 64);
+                const vectors = await createEmbeddings(batch.map((chunk) => chunk.content));
+                if (vectors.length !== batch.length) throw new Error("Embedding count mismatch");
+                embeddings.push(...vectors);
+            }
+        } catch (error) {
+            logError("Embedding creation failed", error);
+            return { kind: "embeddings_failed" as const };
+        }
+
         // delete the existing chunks if old
         await tx.documentChunk.deleteMany({
             where: {
@@ -174,15 +181,23 @@ export async function POST(request: Request) {
             data: { status: "processed" },
         });
 
-        return written;
+        return { kind: "success" as const, count: written, embeddings };
     }, {
-        timeout: 120000,
+        timeout: 300000,
     }).then(
-        (count) => ({ ok: true as const, count }),
-        (error) => { logError("Chunk save failed", error); return { ok: false as const }; }
+        (result) => result,
+        (error) => { logError("Chunk save failed", error); return { kind: "save_failed" as const }; }
     );
 
-    if (!saved.ok) {
+    if (saved.kind === "busy") {
+        return Response.json({ success: false, message: "Document extraction already in progress" }, { status: 409 });
+    }
+
+    if (saved.kind === "embeddings_failed") {
+        return Response.json({ success: false, message: "Unable to create embeddings" }, { status: 502 });
+    }
+
+    if (saved.kind === "save_failed") {
         return Response.json(
             { success: false, message: "Unable to extract the document" },
             { status: 500 }
@@ -190,6 +205,7 @@ export async function POST(request: Request) {
     }
 
     const updatedEmbeddings = saved.count;
+    const embeddings = saved.embeddings;
 
     return Response.json({
         success: true,

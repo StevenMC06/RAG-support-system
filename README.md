@@ -25,8 +25,9 @@ flowchart TD
   Client --> Extract[Extraction API]
   S3 --> Extract
   Extract --> Parse[PDF parsing and token chunking]
-  Parse --> Embed[Embedding]
-  Embed --> Replace[Transaction: replace chunks, write vectors, mark processed]
+  Parse --> Lock[Transaction: acquire document lock]
+  Lock --> Embed[Generate embeddings in batches]
+  Embed --> Replace[Replace chunks, write vectors, mark processed]
   Replace --> DB
   Extract --> Logs[Stage error messages]
   Client --> Chat[Chat API]
@@ -103,6 +104,7 @@ npm run build
 
 - **UUID object keys** avoid filename collisions; they do not deduplicate retries.
 - **Token-based chunking** makes chunk size explicit for embedding inputs. Chunk quality and overlap still need retrieval evaluation.
+- **Extraction concurrency:** a transaction-scoped advisory lock rejects overlapping extracts for the same document with HTTP 409 before embeddings are requested. The database transaction remains open during embedding calls and has a five-minute timeout.
 - **Embedding writes** happen inside extraction. Chunk deletion, insertion, and vector updates run in one database transaction, with one parameterized update per vector.
 - **No similarity index yet.** Search orders by cosine distance (`<=>`) without an HNSW index. That is fine for a small local corpus and will not stay fine as the table grows. Add the index only after confirming vectors in a live database.
 - **Cross-service recovery:** S3 upload can succeed while metadata creation fails, leaving an orphaned object. Cleanup and idempotency are planned.

@@ -4,7 +4,7 @@ import { retrieveChunks } from "@/lib/retrieval";
 
 export async function POST(request: Request) {
   return timeRequest("POST /api/search", async (trace) => {
-    let body: { question?: unknown };
+    let body: { question?: unknown } | null;
 
     try {
       body = await request.json();
@@ -16,7 +16,7 @@ export async function POST(request: Request) {
     }
 
     try {
-      const question = body.question;
+      const question = body?.question;
 
       // 1. Validate user input
       if (
