@@ -8,9 +8,14 @@ def extract_pdf_text(data: bytes) -> str:
     pages = []
     try:
         for page in reader.pages:
-            pages.append(page.extract_text() or "")
+            pages.append((page.extract_text() or "").rstrip("\n"))
     finally:
         stream = getattr(reader, "stream", None)
         if stream is not None:
             stream.close()
-    return "\n".join(pages)
+
+    total = len(pages)
+    text = ""
+    for index, page_text in enumerate(pages, start=1):
+        text += f"{page_text}\n\n-- {index} of {total} --\n\n"
+    return text
