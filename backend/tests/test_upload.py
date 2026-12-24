@@ -8,6 +8,45 @@ def _pdf(name: str = "guide.pdf", content: bytes = b"pdf content", content_type:
     return {"document": (name, BytesIO(content), content_type)}
 
 
+def test_lists_documents_newest_first(client: TestClient) -> None:
+    documents = [
+        {
+            "id": 2,
+            "filename": "b.pdf",
+            "storagePath": "b.pdf",
+            "fileType": "application/pdf",
+            "fileSize": 4,
+            "status": "processed",
+            "uploadedAt": "2026-12-24T03:00:00.000Z",
+        },
+        {
+            "id": 1,
+            "filename": "a.pdf",
+            "storagePath": "a.pdf",
+            "fileType": "application/pdf",
+            "fileSize": 4,
+            "status": "uploaded",
+            "uploadedAt": "2026-12-24T02:00:00.000Z",
+        },
+    ]
+    with patch("rag_backend.upload.db.list_documents", return_value=documents) as list_documents:
+        response = client.get("/api/upload")
+    assert response.status_code == 200
+    assert response.json() == {"success": True, "documents": documents}
+    list_documents.assert_called_once_with(100)
+
+
+def test_list_failure_returns_a_safe_error(client: TestClient) -> None:
+    with patch(
+        "rag_backend.upload.db.list_documents",
+        side_effect=RuntimeError("database unavailable"),
+    ):
+        response = client.get("/api/upload")
+    assert response.status_code == 500
+    assert response.json() == {"success": False, "error": "Unable to list documents"}
+    assert "database unavailable" not in response.text
+
+
 def test_returns_400_when_body_is_not_form_data(client: TestClient) -> None:
     response = client.post("/api/upload", json={})
 
