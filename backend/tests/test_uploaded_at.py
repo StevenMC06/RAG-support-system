@@ -26,6 +26,40 @@ def _database_name() -> str:
     return path or "rag_support"
 
 
+def _read_database_timezone(conn) -> str | None:
+    with conn.cursor() as cur:
+        cur.execute(
+            '''
+            SELECT cfg
+            FROM pg_database d
+            LEFT JOIN pg_db_role_setting s
+              ON s.setdatabase = d.oid AND s.setrole = 0
+            LEFT JOIN LATERAL unnest(COALESCE(s.setconfig, ARRAY[]::text[])) AS cfg
+              ON cfg LIKE 'TimeZone=%%'
+            WHERE d.datname = current_database()
+            '''
+        )
+        row = cur.fetchone()
+    if not row or row[0] is None:
+        return None
+    return row[0].split("=", 1)[1]
+
+
+def _restore_database_timezone(database_name: str, original: str | None) -> None:
+    reset = _connect()
+    try:
+        reset.autocommit = True
+        with reset.cursor() as cur:
+            if original is None:
+                cur.execute(f"ALTER DATABASE {database_name} RESET timezone")
+            else:
+                cur.execute(
+                    f"ALTER DATABASE {database_name} SET timezone TO '{original}'"
+                )
+    finally:
+        reset.close()
+
+
 def test_create_document_stores_uploaded_at_in_utc_with_non_utc_session() -> None:
     conn = _connect()
     try:
@@ -52,6 +86,7 @@ def test_create_document_stores_uploaded_at_in_utc_with_non_utc_session() -> Non
     setup = _connect()
     try:
         setup.autocommit = True
+        original_timezone = _read_database_timezone(setup)
         with setup.cursor() as cur:
             cur.execute(
                 f"ALTER DATABASE {database_name} SET timezone TO '{SESSION_TIMEZONE}'"
@@ -87,10 +122,4 @@ def test_create_document_stores_uploaded_at_in_utc_with_non_utc_session() -> Non
         )
         assert abs((stored - local_now).total_seconds()) > 60
     finally:
-        reset = _connect()
-        try:
-            reset.autocommit = True
-            with reset.cursor() as cur:
-                cur.execute(f"ALTER DATABASE {database_name} SET timezone TO 'UTC'")
-        finally:
-            reset.close()
+        _restore_database_timezone(database_name, original_timezone)
