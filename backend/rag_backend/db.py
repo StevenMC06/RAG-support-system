@@ -17,6 +17,10 @@ PGVECTOR_CHECK_SQL = (
     "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector') AS installed"
 )
 
+# Prisma's documented PostgreSQL connect_timeout default is 5 seconds.
+HEALTH_CONNECT_TIMEOUT_SECONDS = 5
+HEALTH_STATEMENT_TIMEOUT_MS = 5000
+
 DOCUMENT_COLUMNS = (
     'id, filename, "storagePath", "fileType", "fileSize", status, "uploadedAt"'
 )
@@ -34,8 +38,20 @@ def database_url() -> str:
 
 
 @contextmanager
-def connect() -> Iterator[psycopg.Connection[Any]]:
-    with psycopg.connect(database_url(), row_factory=dict_row) as conn:
+def connect(
+    *,
+    connect_timeout: int | None = None,
+    statement_timeout_ms: int | None = None,
+) -> Iterator[psycopg.Connection[Any]]:
+    kwargs: dict[str, Any] = {"row_factory": dict_row}
+    if connect_timeout is not None:
+        kwargs["connect_timeout"] = connect_timeout
+    with psycopg.connect(database_url(), **kwargs) as conn:
+        if statement_timeout_ms is not None:
+            conn.execute(
+                "SELECT set_config('statement_timeout', %s, false)",
+                (str(int(statement_timeout_ms)),),
+            )
         yield conn
 
 
@@ -45,7 +61,10 @@ def pgvector_installed() -> bool:
     Raises on connection or query failure so the health route can map that
     to HTTP 503, matching the TypeScript handler.
     """
-    with connect() as conn:
+    with connect(
+        connect_timeout=HEALTH_CONNECT_TIMEOUT_SECONDS,
+        statement_timeout_ms=HEALTH_STATEMENT_TIMEOUT_MS,
+    ) as conn:
         with conn.cursor() as cur:
             cur.execute(PGVECTOR_CHECK_SQL)
             row = cur.fetchone()

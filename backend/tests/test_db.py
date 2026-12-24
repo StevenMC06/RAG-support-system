@@ -22,9 +22,13 @@ def _connection_with_row(row):
 def test_pgvector_installed_reads_extension_catalog() -> None:
     conn, cursor = _connection_with_row({"installed": True})
 
-    with patch("rag_backend.db.connect", return_value=conn):
+    with patch("rag_backend.db.connect", return_value=conn) as connect:
         assert db.pgvector_installed() is True
 
+    connect.assert_called_once_with(
+        connect_timeout=db.HEALTH_CONNECT_TIMEOUT_SECONDS,
+        statement_timeout_ms=db.HEALTH_STATEMENT_TIMEOUT_MS,
+    )
     cursor.execute.assert_called_once_with(db.PGVECTOR_CHECK_SQL)
 
 
