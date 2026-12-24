@@ -123,15 +123,20 @@ def test_sanitizes_stored_filename_without_changing_upload_name(client: TestClie
     assert create_document.call_args.kwargs["storage_path"] == "uuid.pdf"
 
 
-def _raw_upload(client: TestClient, filename_header: str):
+def _raw_upload(client: TestClient, filename_header: str | bytes):
     boundary = "----bound"
+    header = (
+        filename_header
+        if isinstance(filename_header, bytes)
+        else filename_header.encode("utf-8")
+    )
     body = (
-        f"--{boundary}\r\n"
-        f'Content-Disposition: form-data; name="document"; {filename_header}\r\n'
-        "Content-Type: application/pdf\r\n\r\n"
-        "pdf\r\n"
-        f"--{boundary}--\r\n"
-    ).encode("latin1")
+        f"--{boundary}\r\n".encode()
+        + b'Content-Disposition: form-data; name="document"; '
+        + header
+        + b"\r\nContent-Type: application/pdf\r\n\r\npdf\r\n"
+        + f"--{boundary}--\r\n".encode()
+    )
     with patch("rag_backend.upload.s3.upload_pdf", return_value="uuid.pdf"), patch(
         "rag_backend.upload.db.create_document",
         side_effect=lambda **kwargs: {"id": 1, "filename": kwargs["filename"]},
@@ -176,6 +181,57 @@ def test_rejects_raw_newline_in_filename_header(client: TestClient) -> None:
     assert response.status_code == 400
     assert response.json() == {"success": False, "error": "Invalid request body"}
     assert stored is None
+
+
+def test_stores_utf8_and_trims_bom_and_nbsp_filenames(client: TestClient) -> None:
+    cases = [
+        (b'filename="\xef\xbb\xbfbom.pdf"', "bom.pdf"),
+        (b'filename="bom.pdf\xef\xbb\xbf"', "bom.pdf"),
+        (b'filename="\xc2\xa0nbsp.pdf\xc2\xa0"', "nbsp.pdf"),
+        ('filename="café.pdf"'.encode(), "café.pdf"),
+    ]
+    for disposition, expected in cases:
+        response, stored = _raw_upload(client, disposition)
+        assert response.status_code == 200
+        assert stored == expected
+
+
+def test_rejects_filename_header_forms_that_node_rejects(client: TestClient) -> None:
+    cases = [
+        b"filename*=UTF-8''plain.pdf",
+        b'filename="plain.pdf"; filename*=UTF-8\'\'other.pdf',
+        b"filename=plain.pdf",
+        b"filename='plain.pdf'",
+        b'filename ="sp.pdf"',
+    ]
+    for disposition in cases:
+        response, stored = _raw_upload(client, disposition)
+        assert response.status_code == 400
+        assert response.json() == {"success": False, "error": "Invalid request body"}
+        assert stored is None
+
+
+def test_keeps_literal_percent_encodings_that_node_does_not_decode(
+    client: TestClient,
+) -> None:
+    cases = [
+        ('filename="new%0aline.pdf"', "newline.pdf"),
+        ('filename="a%41.pdf"', "a%41.pdf"),
+        ('filename="dir%2Fguide.pdf"', "dir%2Fguide.pdf"),
+        ('filename="new\tline.pdf"', "newline.pdf"),
+    ]
+    for disposition, expected in cases:
+        response, stored = _raw_upload(client, disposition)
+        assert response.status_code == 200
+        assert stored == expected
+
+
+def test_rejects_raw_cr_and_crlf_in_filename_header(client: TestClient) -> None:
+    for disposition in ('filename="new\rline.pdf"', 'filename="new\r\nline.pdf"'):
+        response, stored = _raw_upload(client, disposition)
+        assert response.status_code == 400
+        assert response.json() == {"success": False, "error": "Invalid request body"}
+        assert stored is None
 
 
 def test_rejects_escaped_quote_in_filename_header(client: TestClient) -> None:

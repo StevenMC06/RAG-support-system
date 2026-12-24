@@ -37,8 +37,12 @@ def _parse_content_disposition(header_value: str) -> dict[str, str]:
         if "=" not in piece:
             raise InvalidMultipart
         key, raw_value = piece.split("=", 1)
+        if key != key.rstrip() or not raw_value or raw_value[0].isspace():
+            raise InvalidMultipart
         key = key.strip().lower()
         raw_value = raw_value.strip()
+        if key.endswith("*"):
+            raise InvalidMultipart
         if not raw_value.startswith('"') or not raw_value.endswith('"') or len(raw_value) < 2:
             raise InvalidMultipart
         inner = raw_value[1:-1]
@@ -49,30 +53,29 @@ def _parse_content_disposition(header_value: str) -> dict[str, str]:
 
 
 def document_filename_from_multipart(raw: bytes, content_type: str) -> str | None:
-    try:
-        text = raw.decode("latin1")
-    except UnicodeDecodeError as error:
-        raise InvalidMultipart from error
-
     boundary = _boundary(content_type)
-    marker = f"--{boundary}"
-    if marker not in text:
+    marker = f"--{boundary}".encode("ascii")
+    if marker not in raw:
         raise InvalidMultipart
 
     filename = None
     found_document = False
-    for part in text.split(marker)[1:]:
-        if part.startswith("--"):
+    for part in raw.split(marker)[1:]:
+        if part.startswith(b"--"):
             break
-        if part.startswith("\r\n"):
+        if part.startswith(b"\r\n"):
             part = part[2:]
-        header_blob, separator, _body = part.partition("\r\n\r\n")
+        header_blob, separator, _body = part.partition(b"\r\n\r\n")
         if not separator:
             raise InvalidMultipart
-        if "\n" in header_blob.replace("\r\n", ""):
+        try:
+            header_text = header_blob.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise InvalidMultipart from error
+        if "\n" in header_text.replace("\r\n", "") or "\r" in header_text.replace("\r\n", ""):
             raise InvalidMultipart
         headers = {}
-        for line in header_blob.split("\r\n"):
+        for line in header_text.split("\r\n"):
             if not line:
                 continue
             if ":" not in line:
@@ -88,8 +91,6 @@ def document_filename_from_multipart(raw: bytes, content_type: str) -> str | Non
         found_document = True
         if "filename" in params:
             filename = decode_undici_filename(params["filename"])
-        elif "filename*" in params:
-            raise InvalidMultipart
     if not found_document:
         return None
     return filename
