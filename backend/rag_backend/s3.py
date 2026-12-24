@@ -19,6 +19,17 @@ def s3_client():
     return boto3.client("s3", **client_kwargs())
 
 
+def download_pdf(key: str) -> bytes:
+    response = s3_client().get_object(
+        Bucket=os.environ["AWS_BUCKET_NAME"],
+        Key=key,
+    )
+    body = response.get("Body")
+    if body is None:
+        raise RuntimeError("S3 object has no body")
+    return body.read()
+
+
 def upload_pdf(body: bytes, content_type: str) -> str:
     key = f"{uuid.uuid4()}.pdf"
     s3_client().put_object(
