@@ -1,3 +1,6 @@
+from urllib.parse import unquote_to_bytes
+
+
 class InvalidMultipart(Exception):
     pass
 
@@ -30,25 +33,70 @@ def decode_undici_filename(name: str) -> str:
     return "".join(decoded)
 
 
+def _decode_filename_star(value: str) -> str:
+    charset, separator, rest = value.partition("'")
+    if not separator or charset.lower() != "utf-8":
+        raise InvalidMultipart
+    _language, separator, encoded = rest.partition("'")
+    if not separator:
+        raise InvalidMultipart
+    index = 0
+    while index < len(encoded):
+        if encoded[index] == "%":
+            hex_value = encoded[index + 1 : index + 3]
+            if len(hex_value) != 2 or any(char not in "0123456789abcdefABCDEF" for char in hex_value):
+                raise InvalidMultipart
+            index += 3
+            continue
+        index += 1
+    return unquote_to_bytes(encoded).decode("utf-8", errors="replace")
+
+
 def _parse_content_disposition(header_value: str) -> dict[str, str]:
     params: dict[str, str] = {}
-    pieces = header_value.split(";")
-    for piece in pieces[1:]:
-        if "=" not in piece:
+    index = 0
+    length = len(header_value)
+    while index < length and header_value[index] != ";":
+        index += 1
+    while index < length:
+        if header_value[index] == ";":
+            index += 1
+        while index < length and header_value[index] in " \t":
+            index += 1
+        if index >= length:
+            break
+        key_start = index
+        while index < length and header_value[index] not in "=;":
+            index += 1
+        if index >= length or header_value[index] != "=":
             raise InvalidMultipart
-        key, raw_value = piece.split("=", 1)
-        if key != key.rstrip() or not raw_value or raw_value[0].isspace():
+        key = header_value[key_start:index]
+        if not key or key[-1] in " \t":
             raise InvalidMultipart
-        key = key.strip().lower()
-        raw_value = raw_value.strip()
-        if key.endswith("*"):
-            raise InvalidMultipart
-        if not raw_value.startswith('"') or not raw_value.endswith('"') or len(raw_value) < 2:
-            raise InvalidMultipart
-        inner = raw_value[1:-1]
-        if '\\"' in inner or '"' in inner or "\r" in inner or "\n" in inner:
-            raise InvalidMultipart
-        params[key] = inner
+        index += 1
+        while index < length and header_value[index] in " \t":
+            index += 1
+        if index < length and header_value[index] == '"':
+            index += 1
+            value_start = index
+            while index < length and header_value[index] != '"':
+                if header_value[index] in "\r\n":
+                    raise InvalidMultipart
+                index += 1
+            if index >= length:
+                raise InvalidMultipart
+            value = header_value[value_start:index]
+            if "\\\"" in value or '"' in value:
+                raise InvalidMultipart
+            index += 1
+        else:
+            value_start = index
+            while index < length and header_value[index] not in "; \t":
+                if header_value[index] in "\r\n\"":
+                    raise InvalidMultipart
+                index += 1
+            value = header_value[value_start:index]
+        params[key.strip().lower()] = value
     return params
 
 
@@ -68,10 +116,7 @@ def document_filename_from_multipart(raw: bytes, content_type: str) -> str | Non
         header_blob, separator, _body = part.partition(b"\r\n\r\n")
         if not separator:
             raise InvalidMultipart
-        try:
-            header_text = header_blob.decode("utf-8")
-        except UnicodeDecodeError as error:
-            raise InvalidMultipart from error
+        header_text = header_blob.decode("utf-8", errors="replace")
         if "\n" in header_text.replace("\r\n", "") or "\r" in header_text.replace("\r\n", ""):
             raise InvalidMultipart
         headers = {}
@@ -89,7 +134,9 @@ def document_filename_from_multipart(raw: bytes, content_type: str) -> str | Non
         if params.get("name") != "document":
             continue
         found_document = True
-        if "filename" in params:
+        if "filename*" in params:
+            filename = _decode_filename_star(params["filename*"])
+        elif "filename" in params:
             filename = decode_undici_filename(params["filename"])
     if not found_document:
         return None

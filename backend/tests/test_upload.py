@@ -123,6 +123,32 @@ def test_sanitizes_stored_filename_without_changing_upload_name(client: TestClie
     assert create_document.call_args.kwargs["storage_path"] == "uuid.pdf"
 
 
+def _raw_disposition_upload(client: TestClient, disposition: bytes):
+    boundary = "----bound"
+    body = (
+        f"--{boundary}\r\n".encode()
+        + b"Content-Disposition: form-data; "
+        + disposition
+        + b"\r\nContent-Type: application/pdf\r\n\r\npdf\r\n"
+        + f"--{boundary}--\r\n".encode()
+    )
+    with patch("rag_backend.upload.s3.upload_pdf", return_value="uuid.pdf"), patch(
+        "rag_backend.upload.db.create_document",
+        side_effect=lambda **kwargs: {"id": 1, "filename": kwargs["filename"]},
+    ) as create_document:
+        response = client.post(
+            "/api/upload",
+            content=body,
+            headers={"content-type": f"multipart/form-data; boundary={boundary}"},
+        )
+        stored = (
+            create_document.call_args.kwargs["filename"]
+            if create_document.call_args
+            else None
+        )
+    return response, stored
+
+
 def _raw_upload(client: TestClient, filename_header: str | bytes):
     boundary = "----bound"
     header = (
@@ -196,19 +222,32 @@ def test_stores_utf8_and_trims_bom_and_nbsp_filenames(client: TestClient) -> Non
         assert stored == expected
 
 
-def test_rejects_filename_header_forms_that_node_rejects(client: TestClient) -> None:
-    cases = [
-        b"filename*=UTF-8''plain.pdf",
-        b'filename="plain.pdf"; filename*=UTF-8\'\'other.pdf',
-        b"filename=plain.pdf",
-        b"filename='plain.pdf'",
-        b'filename ="sp.pdf"',
+def test_matches_node_filename_header_forms(client: TestClient) -> None:
+    accepted = [
+        (b"name=\"document\"; filename*=UTF-8''star.pdf", "star.pdf"),
+        (b"name=\"document\"; filename=\"plain.pdf\"; filename*=UTF-8''star.pdf", "star.pdf"),
+        (b"name=\"document\"; filename*=UTF-8''star.pdf; filename=\"plain.pdf\"", "star.pdf"),
+        (b'name="document"; filename=plain.pdf', "plain.pdf"),
+        (b"name=\"document\"; filename='sq.pdf'", "'sq.pdf'"),
+        (b'name=document; filename="plain.pdf"', "plain.pdf"),
+        (b'name="document"; filename="a;b.pdf"', "a;b.pdf"),
+        (b'name="document"; filename= "sp.pdf"', "sp.pdf"),
+        (b'name="document"; filename="plain.pdf"; foo=bar', "plain.pdf"),
+        (b'name="document"; filename="caf\xe9.pdf"', "caf\ufffd.pdf"),
+        (b'name="document"; filename="\xa0nbsp.pdf"', "\ufffdnbsp.pdf"),
     ]
-    for disposition in cases:
-        response, stored = _raw_upload(client, disposition)
-        assert response.status_code == 400
-        assert response.json() == {"success": False, "error": "Invalid request body"}
-        assert stored is None
+    for disposition, expected in accepted:
+        response, stored = _raw_disposition_upload(client, disposition)
+        assert response.status_code == 200
+        assert stored == expected
+
+    response, stored = _raw_disposition_upload(
+        client,
+        b'name="document"; filename ="sp.pdf"',
+    )
+    assert response.status_code == 400
+    assert response.json() == {"success": False, "error": "Invalid request body"}
+    assert stored is None
 
 
 def test_keeps_literal_percent_encodings_that_node_does_not_decode(
