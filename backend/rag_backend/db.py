@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from typing import Any, Iterator
 
 import psycopg
@@ -100,6 +101,11 @@ def get_document(document_id: int) -> dict[str, Any] | None:
             return cur.fetchone()
 
 
+def utc_now() -> datetime:
+    """Naive UTC timestamp, matching Prisma Client's @default(now()) writes."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
 def create_document(
     *,
     filename: str,
@@ -108,16 +114,17 @@ def create_document(
     file_size: int,
     status: str = "uploaded",
 ) -> dict[str, Any]:
+    uploaded_at = utc_now()
     with connect() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 f'''
                 INSERT INTO "Document"
-                    (filename, "storagePath", "fileType", "fileSize", status)
-                VALUES (%s, %s, %s, %s, %s)
+                    (filename, "storagePath", "fileType", "fileSize", status, "uploadedAt")
+                VALUES (%s, %s, %s, %s, %s, %s)
                 RETURNING {DOCUMENT_COLUMNS}
                 ''',
-                (filename, storage_path, file_type, file_size, status),
+                (filename, storage_path, file_type, file_size, status, uploaded_at),
             )
             row = cur.fetchone()
         conn.commit()

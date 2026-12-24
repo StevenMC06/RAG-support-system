@@ -92,7 +92,9 @@ def test_create_document_inserts_uploaded_row() -> None:
 
     sql, params = cursor.execute.call_args[0]
     assert 'INSERT INTO "Document"' in sql
-    assert params == ("guide.pdf", "uuid.pdf", "application/pdf", 11, "uploaded")
+    assert '"uploadedAt"' in sql
+    assert params[:5] == ("guide.pdf", "uuid.pdf", "application/pdf", 11, "uploaded")
+    assert params[5].tzinfo is None
     conn.commit.assert_called_once()
     assert row["id"] == 9
 
