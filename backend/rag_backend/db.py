@@ -100,6 +100,32 @@ def get_document(document_id: int) -> dict[str, Any] | None:
             return cur.fetchone()
 
 
+def create_document(
+    *,
+    filename: str,
+    storage_path: str,
+    file_type: str,
+    file_size: int,
+    status: str = "uploaded",
+) -> dict[str, Any]:
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                f'''
+                INSERT INTO "Document"
+                    (filename, "storagePath", "fileType", "fileSize", status)
+                VALUES (%s, %s, %s, %s, %s)
+                RETURNING {DOCUMENT_COLUMNS}
+                ''',
+                (filename, storage_path, file_type, file_size, status),
+            )
+            row = cur.fetchone()
+        conn.commit()
+    if row is None:
+        raise RuntimeError("Document insert returned no row")
+    return row
+
+
 def list_chunks(document_id: int) -> list[dict[str, Any]]:
     with connect() as conn:
         with conn.cursor() as cur:

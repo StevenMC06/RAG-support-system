@@ -70,6 +70,33 @@ def test_get_document_reads_by_id() -> None:
     assert row == {"id": 7, "filename": "guide.pdf"}
 
 
+def test_create_document_inserts_uploaded_row() -> None:
+    conn, cursor = _connection_with_row(
+        {
+            "id": 9,
+            "filename": "guide.pdf",
+            "storagePath": "uuid.pdf",
+            "fileType": "application/pdf",
+            "fileSize": 11,
+            "status": "uploaded",
+        }
+    )
+
+    with patch("rag_backend.db.connect", return_value=conn):
+        row = db.create_document(
+            filename="guide.pdf",
+            storage_path="uuid.pdf",
+            file_type="application/pdf",
+            file_size=11,
+        )
+
+    sql, params = cursor.execute.call_args[0]
+    assert 'INSERT INTO "Document"' in sql
+    assert params == ("guide.pdf", "uuid.pdf", "application/pdf", 11, "uploaded")
+    conn.commit.assert_called_once()
+    assert row["id"] == 9
+
+
 def test_list_chunks_reads_document_chunks_in_index_order() -> None:
     conn, cursor = _connection_with_row(
         {"id": 1, "documentId": 7, "chunkIndex": 0, "content": "Policy"}
