@@ -4,6 +4,7 @@ from typing import Any
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
 from rag_backend import db, s3
@@ -70,16 +71,24 @@ async def post_upload(request: Request) -> JSONResponse:
         return _error("Exceeds max size", 400)
 
     try:
-        s3_key = s3.upload_pdf(body, uploaded.content_type)
-        document = db.create_document(
-            filename=sanitize_stored_filename(
-                raw_filename if raw_filename is not None else (uploaded.filename or "")
-            ),
-            storage_path=s3_key,
-            file_type=uploaded.content_type,
-            file_size=len(body),
+        s3_key, document = await run_in_threadpool(
+            _store_upload,
+            body,
+            uploaded.content_type,
+            raw_filename if raw_filename is not None else (uploaded.filename or ""),
         )
         return JSONResponse({"success": True, "document": serialize_document(document)})
     except Exception:
         logger.exception("Upload failed")
         return _error("Unable to store the uploaded file", 500)
+
+
+def _store_upload(body: bytes, content_type: str, filename: str):
+    s3_key = s3.upload_pdf(body, content_type)
+    document = db.create_document(
+        filename=sanitize_stored_filename(filename),
+        storage_path=s3_key,
+        file_type=content_type,
+        file_size=len(body),
+    )
+    return s3_key, document

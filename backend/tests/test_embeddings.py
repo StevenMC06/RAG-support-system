@@ -26,7 +26,7 @@ def test_create_embeddings_uses_small_model_and_float_encoding() -> None:
 def test_batches_embeddings_in_groups_of_64() -> None:
     texts = [f"chunk {index}" for index in range(130)]
 
-    def fake_create(batch: list[str]) -> list[list[float]]:
+    def fake_create(batch: list[str], timeout: float | None = None) -> list[list[float]]:
         return [[float(text.split()[1])] for text in batch]
 
     with patch("rag_backend.embeddings.create_embeddings", side_effect=fake_create) as create:

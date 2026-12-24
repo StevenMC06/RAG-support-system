@@ -1,4 +1,5 @@
 import os
+import time
 
 from openai import OpenAI
 
@@ -6,10 +7,10 @@ EMBEDDING_MODEL = "text-embedding-3-small"
 EMBEDDING_BATCH_SIZE = 64
 
 
-def create_embeddings(texts: list[str]) -> list[list[float]]:
+def create_embeddings(texts: list[str], timeout: float | None = None) -> list[list[float]]:
     if not texts:
         return []
-    client = OpenAI(api_key=os.environ.get("OPENAI_API_KEY"))
+    client = OpenAI(api_key=os.environ.get("OPENAI_API_KEY"), timeout=timeout)
     response = client.embeddings.create(
         model=EMBEDDING_MODEL,
         input=texts,
@@ -18,11 +19,20 @@ def create_embeddings(texts: list[str]) -> list[list[float]]:
     return [item.embedding for item in response.data]
 
 
-def create_embeddings_in_batches(texts: list[str]) -> list[list[float]]:
+def create_embeddings_in_batches(
+    texts: list[str],
+    timeout: float | None = 300,
+) -> list[list[float]]:
     embeddings: list[list[float]] = []
+    deadline = None if timeout is None else time.monotonic() + timeout
     for index in range(0, len(texts), EMBEDDING_BATCH_SIZE):
+        remaining = None
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("extract transaction timed out")
         batch = texts[index : index + EMBEDDING_BATCH_SIZE]
-        vectors = create_embeddings(batch)
+        vectors = create_embeddings(batch, timeout=remaining)
         if len(vectors) != len(batch):
             raise RuntimeError("Embedding count mismatch")
         embeddings.extend(vectors)

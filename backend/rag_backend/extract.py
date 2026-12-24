@@ -1,8 +1,11 @@
+import json
 import logging
+import math
 from typing import Any
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from rag_backend import db, embeddings, s3
 from rag_backend.chunking import chunk_text
@@ -18,22 +21,30 @@ def _error(message: str, status: int) -> JSONResponse:
 def _is_js_integer(value: Any) -> bool:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return False
+    if isinstance(value, float) and not math.isfinite(value):
+        return False
     return float(value).is_integer()
 
 
-async def post_extract(request: Request) -> JSONResponse:
+def _reject_json_constant(value: str) -> None:
+    raise ValueError(value)
+
+
+def _extract_sync(raw_body: bytes) -> JSONResponse:
     try:
-        body = await request.json()
+        body = json.loads(raw_body.decode("utf-8"), parse_constant=_reject_json_constant)
     except Exception:
         return _error("Invalid request body", 400)
 
-    if not isinstance(body, dict):
+    if body is None or not isinstance(body, (dict, list)):
         return _error("Invalid request body", 400)
 
-    document_id = body.get("documentId")
+    document_id = body.get("documentId") if isinstance(body, dict) else None
     if not _is_js_integer(document_id):
         return _error("Invalid document ID", 400)
     document_id = int(document_id)
+    if document_id < -2147483648 or document_id > 2147483647:
+        return _error("Unable to extract the document", 500)
 
     try:
         document = db.get_document(document_id)
@@ -92,3 +103,7 @@ async def post_extract(request: Request) -> JSONResponse:
             "updatedEmbeddings": saved["count"],
         }
     )
+
+
+async def post_extract(request: Request) -> JSONResponse:
+    return await run_in_threadpool(_extract_sync, await request.body())

@@ -7,6 +7,7 @@ alter schema.
 from __future__ import annotations
 
 import os
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Iterator
@@ -147,6 +148,17 @@ def replace_document_chunks(
             "SELECT set_config('statement_timeout', %s, true)",
             (str(EXTRACT_TRANSACTION_TIMEOUT_MS),),
         )
+        conn.execute(
+            "SELECT set_config('idle_in_transaction_session_timeout', %s, true)",
+            (str(EXTRACT_TRANSACTION_TIMEOUT_MS),),
+        )
+        deadline = time.monotonic() + (EXTRACT_TRANSACTION_TIMEOUT_MS / 1000)
+
+        def embed_before_deadline(texts):
+            if time.monotonic() >= deadline:
+                raise TimeoutError("extract transaction timed out")
+            return embed_chunks(texts)
+
         with conn.cursor() as cur:
             cur.execute(
                 "SELECT pg_try_advisory_xact_lock(%s, %s) AS acquired",
@@ -158,7 +170,7 @@ def replace_document_chunks(
                 return {"kind": "busy"}
 
             try:
-                embeddings = embed_chunks([chunk["content"] for chunk in chunks])
+                embeddings = embed_before_deadline([chunk["content"] for chunk in chunks])
             except Exception:
                 conn.rollback()
                 return {"kind": "embeddings_failed"}
@@ -202,6 +214,8 @@ def replace_document_chunks(
 
             if written != len(chunks):
                 raise RuntimeError("Failed to save all embeddings")
+            if time.monotonic() >= deadline:
+                raise TimeoutError("extract transaction timed out")
 
             cur.execute(
                 'UPDATE "Document" SET status = %s WHERE id = %s',

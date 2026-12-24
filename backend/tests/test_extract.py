@@ -14,9 +14,38 @@ def test_rejects_invalid_json(client: TestClient) -> None:
 
 
 def test_rejects_non_object_body(client: TestClient) -> None:
-    response = client.post("/api/extract", json=["nope"])
+    response = client.post("/api/extract", json="nope")
     assert response.status_code == 400
     assert response.json() == {"success": False, "message": "Invalid request body"}
+
+
+def test_rejects_array_body_as_invalid_document_id(client: TestClient) -> None:
+    response = client.post("/api/extract", json=["nope"])
+    assert response.status_code == 400
+    assert response.json() == {"success": False, "message": "Invalid document ID"}
+
+
+def test_rejects_nan_and_infinity_as_invalid_json(client: TestClient) -> None:
+    for body in (b'{"documentId": NaN}', b'{"documentId": Infinity}'):
+        response = client.post(
+            "/api/extract",
+            content=body,
+            headers={"content-type": "application/json"},
+        )
+        assert response.status_code == 400
+        assert response.json() == {"success": False, "message": "Invalid request body"}
+
+
+def test_returns_500_for_out_of_range_document_id(client: TestClient) -> None:
+    with patch("rag_backend.extract.db.get_document") as get_document:
+        for document_id in (2147483648, 1e21):
+            response = client.post("/api/extract", json={"documentId": document_id})
+            assert response.status_code == 500
+            assert response.json() == {
+                "success": False,
+                "message": "Unable to extract the document",
+            }
+    get_document.assert_not_called()
 
 
 def test_rejects_fractional_document_id(client: TestClient) -> None:
