@@ -15,6 +15,7 @@ Schema stays on the Prisma migrations. The Python service must use the existing 
 - Read helpers for `"Document"` and `"DocumentChunk"` using the Prisma column names
 - `POST /api/upload` with the TypeScript validation, sanitization, S3 key, and credential rules below
 - PDF text extraction, `cl100k_base` chunking, embeddings, the advisory lock, and the transactional replace that marks a document processed
+- `POST /api/search` and `retrieveChunks`
 
 ## Remaining parts, in migration order
 
@@ -101,7 +102,7 @@ Keep:
 - Do not create embeddings when the lock is not acquired
 - The lock is transaction-scoped and released when the transaction ends
 
-### 6. Retrieval / search (`POST /api/search` and `retrieveChunks`)
+### 6. Retrieval / search (`POST /api/search` and `retrieveChunks`) — ported
 
 Keep:
 
@@ -176,7 +177,7 @@ The Python `list_documents` helper already uses the same order and cap. This sli
 - Health reports database connectivity only through HTTP 503 `{ ok: false }`. There is no separate `database` field.
 - `documentation/operations/aws-and-s3.md` still describes keys as `<uuid>.<ext>`. Current `lib/s3.ts` always writes `<uuid>.pdf`.
 - Upload checks MIME type `application/pdf` only. It does not inspect PDF magic bytes.
-- Search/chat measure question length with JavaScript `string.length` (UTF-16 code units). A Python port should decide whether to match that or use Unicode code points; they differ for some characters.
+- Search measures question length with JavaScript `string.length` (UTF-16 code units). The Python search route uses the same UTF-16 length. Chat is not ported yet.
 - Extract accepts `documentId` only when `typeof === "number"` and `Number.isInteger`. JSON `1.0` is an integer in JavaScript. String `"1"` is rejected.
 - JSON chat fallback omits `question`; a successful model answer includes it.
 - The extract transaction stays open during embedding calls. A Python port that commits earlier would change lock and rollback behavior.
