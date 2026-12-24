@@ -33,20 +33,6 @@ def test_live_uploaded_at_column_is_timestamp_without_time_zone() -> None:
         with conn.cursor() as cur:
             cur.execute(
                 '''
-                CREATE TABLE IF NOT EXISTS "Document" (
-                    "id" SERIAL NOT NULL,
-                    "filename" TEXT NOT NULL,
-                    "storagePath" TEXT NOT NULL,
-                    "fileType" TEXT NOT NULL,
-                    "fileSize" INTEGER NOT NULL,
-                    "status" TEXT NOT NULL,
-                    "uploadedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    CONSTRAINT "Document_pkey" PRIMARY KEY ("id")
-                )
-                '''
-            )
-            cur.execute(
-                '''
                 SELECT data_type, udt_name
                 FROM information_schema.columns
                 WHERE table_schema = 'public'

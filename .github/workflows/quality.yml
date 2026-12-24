@@ -49,6 +49,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+        working-directory: .
+      - run: npx prisma migrate deploy
+        working-directory: .
+        env:
+          DATABASE_URL: postgresql://rag_user:rag_password@localhost:5432/rag_support
       - run: pip install -r requirements-dev.txt
       - run: pytest
         env:

@@ -66,19 +66,13 @@ def test_create_document_stores_uploaded_at_in_utc_with_non_utc_session() -> Non
         with conn.cursor() as cur:
             cur.execute(
                 '''
-                CREATE TABLE IF NOT EXISTS "Document" (
-                    "id" SERIAL NOT NULL,
-                    "filename" TEXT NOT NULL,
-                    "storagePath" TEXT NOT NULL,
-                    "fileType" TEXT NOT NULL,
-                    "fileSize" INTEGER NOT NULL,
-                    "status" TEXT NOT NULL,
-                    "uploadedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    CONSTRAINT "Document_pkey" PRIMARY KEY ("id")
-                )
+                SELECT 1
+                FROM information_schema.tables
+                WHERE table_schema = 'public' AND table_name = 'Document'
                 '''
             )
-        conn.commit()
+            if cur.fetchone() is None:
+                pytest.fail("Document table is missing; apply Prisma migrations first")
     finally:
         conn.close()
 
