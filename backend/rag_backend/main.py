@@ -4,6 +4,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from rag_backend import db
+from rag_backend.extract import post_extract
 from rag_backend.upload import post_upload
 
 logger = logging.getLogger(__name__)
@@ -25,3 +26,8 @@ def health() -> JSONResponse:
 @app.post("/api/upload")
 async def upload(request: Request) -> JSONResponse:
     return await post_upload(request)
+
+
+@app.post("/api/extract")
+async def extract(request: Request) -> JSONResponse:
+    return await post_extract(request)
