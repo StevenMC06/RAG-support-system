@@ -3,6 +3,17 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 
+def test_accepts_json_body_with_utf8_bom(client: TestClient) -> None:
+    with patch("rag_backend.extract.db.get_document", return_value=None):
+        response = client.post(
+            "/api/extract",
+            content=b'\xef\xbb\xbf{"documentId": 1}',
+            headers={"content-type": "application/json"},
+        )
+    assert response.status_code == 404
+    assert response.json() == {"success": False, "message": "Document not found"}
+
+
 def test_rejects_invalid_json(client: TestClient) -> None:
     response = client.post(
         "/api/extract",
@@ -89,6 +100,27 @@ def test_returns_502_when_s3_download_fails(client: TestClient) -> None:
     assert response.json() == {
         "success": False,
         "message": "Unable to download the document",
+    }
+
+
+def test_returns_500_when_pdf_runtime_is_unavailable(client: TestClient) -> None:
+    from rag_backend.pdf import PdfRuntimeError
+
+    with patch(
+        "rag_backend.extract.db.get_document",
+        return_value={"id": 1, "storagePath": "file.pdf", "status": "uploaded"},
+    ), patch(
+        "rag_backend.extract.s3.download_pdf",
+        return_value=b"%PDF",
+    ), patch(
+        "rag_backend.extract.extract_pdf_text",
+        side_effect=PdfRuntimeError("node missing"),
+    ):
+        response = client.post("/api/extract", json={"documentId": 1})
+    assert response.status_code == 500
+    assert response.json() == {
+        "success": False,
+        "message": "Unable to extract the document",
     }
 
 

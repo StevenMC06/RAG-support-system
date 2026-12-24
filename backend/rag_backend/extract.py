@@ -9,7 +9,7 @@ from starlette.concurrency import run_in_threadpool
 
 from rag_backend import db, embeddings, s3
 from rag_backend.chunking import chunk_text
-from rag_backend.pdf import extract_pdf_text
+from rag_backend.pdf import PdfRuntimeError, extract_pdf_text
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +32,7 @@ def _reject_json_constant(value: str) -> None:
 
 def _extract_sync(raw_body: bytes) -> JSONResponse:
     try:
-        body = json.loads(raw_body.decode("utf-8"), parse_constant=_reject_json_constant)
+        body = json.loads(raw_body.decode("utf-8-sig"), parse_constant=_reject_json_constant)
     except Exception:
         return _error("Invalid request body", 400)
 
@@ -63,6 +63,9 @@ def _extract_sync(raw_body: bytes) -> JSONResponse:
 
     try:
         text = extract_pdf_text(pdf_buffer)
+    except PdfRuntimeError:
+        logger.exception("PDF extraction runtime is unavailable")
+        return _error("Unable to extract the document", 500)
     except Exception:
         return _error("Unable to read text from the PDF", 422)
 
