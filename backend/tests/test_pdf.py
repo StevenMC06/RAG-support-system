@@ -1,4 +1,8 @@
-from rag_backend.pdf import extract_pdf_text
+from unittest.mock import patch
+
+import pytest
+
+from rag_backend.pdf import PdfRuntimeError, extract_pdf_text
 
 
 def _minimal_pdf(lines: list[str]) -> bytes:
@@ -32,6 +36,12 @@ def _minimal_pdf(lines: list[str]) -> bytes:
         + b"\n%%EOF\n"
     )
     return b"".join(parts + xref + [trailer])
+
+
+def test_missing_node_is_a_runtime_failure() -> None:
+    with patch("rag_backend.pdf.subprocess.run", side_effect=FileNotFoundError("node")):
+        with pytest.raises(PdfRuntimeError):
+            extract_pdf_text(b"%PDF")
 
 
 def test_extract_pdf_text_adds_pdf_parse_page_markers() -> None:
