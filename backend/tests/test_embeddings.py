@@ -38,6 +38,19 @@ def test_embedding_client_disables_retries() -> None:
     )
 
 
+def test_search_embeddings_keep_the_provider_retry_default() -> None:
+    client = MagicMock()
+    client.embeddings.create.return_value = MagicMock(
+        data=[MagicMock(embedding=[0.1])]
+    )
+    with patch("rag_backend.embeddings.OpenAI", return_value=client) as openai_cls:
+        create_embeddings(["policy"], max_retries=None)
+    openai_cls.assert_called_once_with(
+        api_key=os.environ.get("OPENAI_API_KEY"),
+        timeout=None,
+    )
+
+
 def test_batches_embeddings_in_groups_of_64() -> None:
     texts = [f"chunk {index}" for index in range(130)]
 

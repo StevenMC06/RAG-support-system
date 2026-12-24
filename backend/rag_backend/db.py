@@ -226,6 +226,36 @@ def replace_document_chunks(
     return {"kind": "success", "count": written, "embeddings": embeddings}
 
 
+def search_chunks(query_embedding: list[float], limit: int) -> list[dict[str, Any]]:
+    vector = "[" + ",".join(str(value) for value in query_embedding) + "]"
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                '''
+                SELECT
+                    id,
+                    "documentId",
+                    "chunkIndex",
+                    content,
+                    (embedding <=> %s::vector)::float8 AS distance
+                FROM "DocumentChunk"
+                WHERE embedding IS NOT NULL
+                ORDER BY embedding <=> %s::vector
+                LIMIT %s
+                ''',
+                (vector, vector, limit),
+            )
+            rows = list(cur.fetchall())
+    for row in rows:
+        distance = row["distance"]
+        if distance is None or distance != distance:
+            row["distance"] = None
+        else:
+            number = float(distance)
+            row["distance"] = int(number) if number.is_integer() else number
+    return rows
+
+
 def list_chunks(document_id: int) -> list[dict[str, Any]]:
     with connect() as conn:
         with conn.cursor() as cur:
