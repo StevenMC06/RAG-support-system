@@ -4,6 +4,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from rag_backend import db
+from rag_backend.chat import post_chat
 from rag_backend.extract import post_extract
 from rag_backend.search import post_search
 from rag_backend.upload import post_upload
@@ -37,3 +38,8 @@ async def extract(request: Request) -> JSONResponse:
 @app.post("/api/search")
 async def search(request: Request) -> JSONResponse:
     return await post_search(request)
+
+
+@app.post("/api/chat")
+async def chat(request: Request):
+    return await post_chat(request)
