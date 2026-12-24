@@ -23,6 +23,7 @@ export AWS_BUCKET_NAME=your-development-bucket
 # Omit the static keys to use the AWS default credential chain.
 export AWS_ACCESS_KEY_ID=your-development-access-key
 export AWS_SECRET_ACCESS_KEY=your-development-secret-key
+export OPENAI_API_KEY=your-openai-api-key
 uvicorn rag_backend.main:app --reload --port 8000
 ```
 
@@ -68,10 +69,11 @@ These tests mock database and S3 access. They do not prove a live Postgres, pgve
 | `prisma.document.create` | `rag_backend.db.create_document` | Inserts into `"Document"` after the S3 upload. |
 | `prisma.document.findMany` / `findUnique` | `list_documents`, `get_document` | Read-only helpers against `"Document"`. No HTTP list route yet. |
 | `prisma.documentChunk` reads | `list_chunks` | Read-only helper against `"DocumentChunk"`. Embeddings are not selected yet. |
-| `POST /api/extract` validation, download, PDF parse, and chunking | `POST /api/extract` | Same 400/404/422/500/502 bodies for those steps. `cl100k_base` chunking uses target 500, max 600, overlap 75. |
+| `POST /api/extract` (`app/api/extract/route.ts`) | `POST /api/extract` | Same validation, 400/404/409/422/500/502 bodies, success body, embedding batches of 64, advisory lock, transactional replace, and `processed` status. |
 | `lib/chunkTest.ts` | `rag_backend.chunking.chunk_text` | Same tokenizer, cleaning, sentence split, and overlap rules. |
 | `lib/s3.ts` `downloadFromS3` | `rag_backend.s3.download_pdf` | Reads the stored object key from the configured bucket. |
+| `lib/embeddings.ts` | `rag_backend.embeddings` | `text-embedding-3-small`, float encoding, batches of 64. |
 
-The extract route stops after chunking. Embeddings, the advisory lock, the transactional chunk replace, and the `processed` status are later slices, so a request that would succeed in TypeScript currently returns HTTP 500 `{ success: false, message: "Unable to extract the document" }` and leaves the document status unchanged. Search, chat, and the document list HTTP routes are not ported yet. See [PORT_PLAN.md](PORT_PLAN.md).
+PDF text is extracted with `pypdf`, then joined with the same default page markers that `pdf-parse` adds (`-- n of m --`). Search, chat, and the document list HTTP routes are not ported yet. See [PORT_PLAN.md](PORT_PLAN.md).
 
 The Python service does not run Prisma migrations. Apply them with the existing `npx prisma migrate deploy` flow. Do not change the schema from this folder.

@@ -1,6 +1,6 @@
 # Python port plan
 
-This plan is based on the current TypeScript routes and libraries, not on older docs. Health, read-only database access, PDF upload, PDF text extraction, and chunking are ported. The Next.js app stays in place until each later slice matches the behavior below.
+This plan is based on the current TypeScript routes and libraries, not on older docs. Health, upload, extraction, embeddings, and the transactional chunk replace are ported. The Next.js app stays in place until each later slice matches the behavior below.
 
 Schema stays on the Prisma migrations. The Python service must use the existing `"Document"` and `"DocumentChunk"` tables, including `DocumentChunk.embedding vector(1536)`.
 
@@ -14,7 +14,7 @@ Schema stays on the Prisma migrations. The Python service must use the existing 
   - The response body does not include the database error
 - Read helpers for `"Document"` and `"DocumentChunk"` using the Prisma column names
 - `POST /api/upload` with the TypeScript validation, sanitization, S3 key, and credential rules below
-- PDF text extraction and `cl100k_base` chunking, including the extract route steps that happen before embeddings
+- PDF text extraction, `cl100k_base` chunking, embeddings, the advisory lock, and the transactional replace that marks a document processed
 
 ## Remaining parts, in migration order
 
@@ -68,9 +68,7 @@ Keep:
 - HTTP 422 `{ success: false, message: "The PDF did not contain any text" }` when chunking returns no chunks
 - Failed extraction before the later transaction leaves `Document.status` unchanged
 
-The TypeScript success path cannot be separated from embeddings and the transactional replace. After chunks are produced, the Python route currently returns HTTP 500 `{ success: false, message: "Unable to extract the document" }` and does not mark the document processed.
-
-### 3. Embeddings in batches of 64
+### 3. Embeddings in batches of 64 — ported
 
 Keep:
 
@@ -81,7 +79,7 @@ Keep:
 - HTTP 502 `{ success: false, message: "Unable to create embeddings" }` when embedding creation fails
 - Do not log chunk text
 
-### 4. Transactional replace and processed status
+### 4. Transactional replace and processed status — ported
 
 Keep:
 
@@ -94,7 +92,7 @@ Keep:
 - Transaction timeout is 300000 ms (five minutes) because embeddings run inside the transaction
 - Failed extraction leaves the previous status in place
 
-### 5. Advisory lock with 409 on concurrent extract
+### 5. Advisory lock with 409 on concurrent extract — ported
 
 Keep:
 
