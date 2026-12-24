@@ -15,3 +15,10 @@ def test_caps_long_filename_at_255_code_points() -> None:
 
 def test_replaces_empty_filename() -> None:
     assert sanitize_stored_filename("/// \u0000\u007f ") == "document.pdf"
+
+
+def test_trims_leading_and_trailing_byte_order_mark() -> None:
+    assert sanitize_stored_filename("\ufeffguide.pdf") == "guide.pdf"
+    assert sanitize_stored_filename("guide.pdf\ufeff") == "guide.pdf"
+    assert sanitize_stored_filename("\ufeffguide.pdf\ufeff") == "guide.pdf"
+    assert sanitize_stored_filename("\ufeff") == "document.pdf"
