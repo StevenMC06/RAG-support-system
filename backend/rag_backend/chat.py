@@ -1,8 +1,11 @@
+import asyncio
 import json
 import logging
 import os
 import uuid
 from typing import Any
+
+import httpx
 
 from fastapi import Request
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -26,7 +29,7 @@ SYSTEM_PROMPT = (
 
 
 def _js_length(value: str) -> int:
-    return len(value.encode("utf-16-le")) // 2
+    return len(value.encode("utf-16-le", "surrogatepass")) // 2
 
 
 def _reject_json_constant(value: str) -> None:
@@ -61,8 +64,12 @@ def _wants_stream(accept: str) -> bool:
         )
         if quality is None:
             return True
+        raw_quality = quality.strip()[2:].strip()
         try:
-            value = float(quality.strip()[2:])
+            if raw_quality.lower().startswith(("0x", "0b", "0o")):
+                value = float(int(raw_quality, 0))
+            else:
+                value = float(raw_quality)
         except ValueError:
             continue
         if 0 < value <= 1:
@@ -95,16 +102,126 @@ def _citations(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+class _ChatJSONResponse(JSONResponse):
+    def render(self, content: Any) -> bytes:
+        return json.dumps(content, ensure_ascii=True, separators=(",", ":")).encode("utf-8")
+
+
 def _json(payload: dict[str, Any], status: int, request_id: str) -> JSONResponse:
-    return JSONResponse(payload, status_code=status, headers={"X-Request-ID": request_id})
+    return _ChatJSONResponse(payload, status_code=status, headers={"X-Request-ID": request_id})
 
 
 def _client() -> OpenAI:
     return OpenAI(api_key=os.environ.get("OPENAI_API_KEY"))
 
 
+def _has_lone_surrogate(messages: list[dict[str, str]]) -> bool:
+    return any(
+        0xD800 <= ord(char) <= 0xDFFF
+        for message in messages
+        for char in message["content"]
+    )
+
+
+class _Delta:
+    def __init__(self, content: str | None):
+        self.content = content
+
+
+class _StreamChoice:
+    def __init__(self, payload: dict[str, Any]):
+        delta = payload.get("delta") or {}
+        self.delta = _Delta(delta.get("content"))
+        self.finish_reason = payload.get("finish_reason")
+
+
+class _StreamChunk:
+    def __init__(self, payload: dict[str, Any]):
+        self.choices = [_StreamChoice(choice) for choice in payload.get("choices") or []]
+
+
+class _EscapedStream:
+    def __init__(self, response: httpx.Response):
+        self._response = response
+
+    def __iter__(self):
+        for line in self._response.iter_lines():
+            if not line.startswith("data: ") or line == "data: [DONE]":
+                continue
+            yield _StreamChunk(json.loads(line[6:]))
+
+    def close(self) -> None:
+        self._response.close()
+
+
+def _open_stream(client: OpenAI, messages: list[dict[str, str]]):
+    if not _has_lone_surrogate(messages):
+        return client.chat.completions.create(
+            model=MODEL,
+            temperature=0,
+            messages=messages,
+            stream=True,
+            stream_options={"include_usage": True},
+        )
+    base = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+    payload = json.dumps(
+        {
+            "model": MODEL,
+            "temperature": 0,
+            "messages": messages,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+        },
+        ensure_ascii=True,
+    )
+    request = client._client.build_request(  # noqa: SLF001
+        "POST",
+        f"{base}/chat/completions",
+        content=payload,
+        headers={"content-type": "application/json"},
+    )
+    response = client._client.send(request, stream=True)  # noqa: SLF001
+    response.raise_for_status()
+    return _EscapedStream(response)
+
+
+def _complete(messages: list[dict[str, str]]):
+    if not _has_lone_surrogate(messages):
+        return _client().chat.completions.create(
+            model=MODEL,
+            temperature=0,
+            messages=messages,
+        )
+    base = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+    payload = json.dumps(
+        {"model": MODEL, "temperature": 0, "messages": messages},
+        ensure_ascii=True,
+    )
+    response = httpx.post(
+        f"{base}/chat/completions",
+        content=payload,
+        headers={
+            "authorization": f"Bearer {os.environ.get('OPENAI_API_KEY', '')}",
+            "content-type": "application/json",
+        },
+    )
+    response.raise_for_status()
+    body = response.json()
+
+    class Message:
+        content = body["choices"][0]["message"].get("content")
+
+    class Choice:
+        message = Message()
+
+    class Completion:
+        choices = [Choice()]
+
+    return Completion()
+
+
 def encode_chat_event(event: dict[str, Any]) -> bytes:
-    payload = json.dumps(event, ensure_ascii=False, separators=(",", ":"))
+    payload = json.dumps(event, ensure_ascii=True, separators=(",", ":"))
     return f"event: {event['type']}\ndata: {payload}\n\n".encode("utf-8")
 
 
@@ -126,11 +243,7 @@ def _json_chat(raw: bytes, request_id: str) -> JSONResponse:
                 200,
                 request_id,
             )
-        response = _client().chat.completions.create(
-            model=MODEL,
-            temperature=0,
-            messages=_messages(trimmed, results),
-        )
+        response = _complete(_messages(trimmed, results))
         content = response.choices[0].message.content if response.choices else None
         return _json(
             {
@@ -148,60 +261,122 @@ def _json_chat(raw: bytes, request_id: str) -> JSONResponse:
 
 
 
+async def _watch_disconnect(request: Request, disconnected: asyncio.Event) -> None:
+    while not disconnected.is_set():
+        message = await request.receive()
+        if message.get("type") == "http.disconnect":
+            disconnected.set()
+            return
+
+
+async def _wait_with_disconnect(disconnected: asyncio.Event, work):
+    task = asyncio.create_task(work)
+    while not task.done():
+        if disconnected.is_set():
+            return True, task
+        await asyncio.sleep(0.05)
+    return False, task
+
+
+def _close_stream(stream) -> None:
+    closer = getattr(stream, "close", None)
+    if closer is not None:
+        closer()
+
+
 async def _stream_chat(request: Request, request_id: str):
     raw = await request.body()
-    if await request.is_disconnected():
-        return _json({"success": False, "message": "Request cancelled"}, 499, request_id)
+    disconnected = asyncio.Event()
+    watcher = asyncio.create_task(_watch_disconnect(request, disconnected))
+
+    async def stop_watcher() -> None:
+        watcher.cancel()
+        try:
+            await watcher
+        except asyncio.CancelledError:
+            pass
 
     try:
         body = _parse_body(raw)
     except Exception:
+        await stop_watcher()
         return _json({"success": False, "message": "Invalid request body"}, 400, request_id)
 
-    question = body.get("question") if isinstance(body, dict) else None
-    if not _valid_question(question):
-        return _json({"success": False, "message": "Invalid question"}, 400, request_id)
-
-    trimmed = _js_trim(question)
     try:
-        results = await run_in_threadpool(retrieve_chunks, trimmed, 5)
+        question = body.get("question") if isinstance(body, dict) else None
+        if not _valid_question(question):
+            await stop_watcher()
+            return _json({"success": False, "message": "Invalid question"}, 400, request_id)
+
+        trimmed = _js_trim(question)
+        left, retrieval = await _wait_with_disconnect(
+            disconnected,
+            run_in_threadpool(retrieve_chunks, trimmed, 5),
+        )
+        if left or disconnected.is_set():
+            await stop_watcher()
+            return _json({"success": False, "message": "Request cancelled"}, 499, request_id)
+        results = retrieval.result()
+
+        stream = None
+        model_client = None
+        if results:
+            model_client = _client()
+            left, pending = await _wait_with_disconnect(
+                disconnected,
+                run_in_threadpool(
+                    lambda: _open_stream(model_client, _messages(trimmed, results))
+                ),
+            )
+            if left or disconnected.is_set():
+                model_client.close()
+                try:
+                    await pending
+                except Exception:
+                    pass
+                await stop_watcher()
+                return _json({"success": False, "message": "Request cancelled"}, 499, request_id)
+            stream = pending.result()
+            await asyncio.sleep(0)
+            if disconnected.is_set():
+                _close_stream(stream)
+                model_client.close()
+                await stop_watcher()
+                return _json({"success": False, "message": "Request cancelled"}, 499, request_id)
     except Exception:
         logger.exception("Chat failed")
+        await stop_watcher()
         return _json({"success": False, "message": "Chat failed"}, 500, request_id)
 
-    if await request.is_disconnected():
-        return _json({"success": False, "message": "Request cancelled"}, 499, request_id)
-
-    stream = None
-    if results:
-        try:
-            stream = await run_in_threadpool(
-                lambda: _client().chat.completions.create(
-                    model=MODEL,
-                    temperature=0,
-                    messages=_messages(trimmed, results),
-                    stream=True,
-                    stream_options={"include_usage": True},
-                )
-            )
-        except Exception:
-            logger.exception("Chat failed")
-            return _json({"success": False, "message": "Chat failed"}, 500, request_id)
-        if await request.is_disconnected():
-            stream.close()
-            return _json({"success": False, "message": "Request cancelled"}, 499, request_id)
+    await stop_watcher()
 
     async def events():
+        iterator = iter(stream) if stream is not None else None
         try:
             yield encode_chat_event({"type": "sources", "citations": _citations(results)})
-            if stream is None:
+            if iterator is None:
                 yield encode_chat_event({"type": "delta", "text": FALLBACK})
             else:
                 stopped = False
                 has_text = False
-                for chunk in stream:
+                while True:
                     if await request.is_disconnected():
                         return
+                    chunk_task = asyncio.create_task(
+                        run_in_threadpool(next, iterator, None)
+                    )
+                    while not chunk_task.done():
+                        if await request.is_disconnected():
+                            return
+                        await asyncio.sleep(0.05)
+                    left, pending_chunk = False, chunk_task
+                    if await request.is_disconnected():
+                        return
+                    if left:
+                        return
+                    chunk = pending_chunk.result()
+                    if chunk is None:
+                        break
                     for choice in chunk.choices:
                         text = choice.delta.content
                         if text:
@@ -225,7 +400,9 @@ async def _stream_chat(request: Request, request_id: str):
             )
         finally:
             if stream is not None:
-                stream.close()
+                _close_stream(stream)
+            if model_client is not None:
+                model_client.close()
 
     return StreamingResponse(
         events(),
@@ -241,6 +418,7 @@ async def _stream_chat(request: Request, request_id: str):
 
 async def post_chat(request: Request):
     request_id = str(uuid.uuid4())
-    if _wants_stream(request.headers.get("accept") or ""):
+    accept = ", ".join(request.headers.getlist("accept"))
+    if _wants_stream(accept):
         return await _stream_chat(request, request_id)
     return await run_in_threadpool(_json_chat, await request.body(), request_id)
