@@ -77,6 +77,20 @@ def test_json_answer_uses_retrieved_excerpts(client: TestClient) -> None:
     assert "Vacation is 15 days." in kwargs["messages"][1]["content"]
 
 
+def test_chat_json_keeps_non_ascii_text_as_utf8(client: TestClient) -> None:
+    completion = MagicMock()
+    completion.choices = [MagicMock(message=MagicMock(content="✓ café"))]
+    openai_client = MagicMock()
+    openai_client.chat.completions.create.return_value = completion
+    with patch("rag_backend.chat.retrieve_chunks", return_value=MATCH), patch(
+        "rag_backend.chat._client",
+        return_value=openai_client,
+    ):
+        response = client.post("/api/chat", json={"question": "Question"})
+    assert "✓ café".encode("utf-8") in response.content
+    assert b"\\u2713" not in response.content
+
+
 def test_stream_fallback_events(client: TestClient) -> None:
     with patch("rag_backend.chat.retrieve_chunks", return_value=[]):
         response = client.post(

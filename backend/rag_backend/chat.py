@@ -102,9 +102,14 @@ def _citations(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+def _chat_json_bytes(content: Any) -> bytes:
+    text = json.dumps(content, ensure_ascii=False, separators=(",", ":"))
+    return text.encode("utf-8", "backslashreplace")
+
+
 class _ChatJSONResponse(JSONResponse):
     def render(self, content: Any) -> bytes:
-        return json.dumps(content, ensure_ascii=True, separators=(",", ":")).encode("utf-8")
+        return _chat_json_bytes(content)
 
 
 def _json(payload: dict[str, Any], status: int, request_id: str) -> JSONResponse:
@@ -221,8 +226,11 @@ def _complete(messages: list[dict[str, str]]):
 
 
 def encode_chat_event(event: dict[str, Any]) -> bytes:
-    payload = json.dumps(event, ensure_ascii=True, separators=(",", ":"))
-    return f"event: {event['type']}\ndata: {payload}\n\n".encode("utf-8")
+    return (
+        f"event: {event['type']}\ndata: ".encode("utf-8")
+        + _chat_json_bytes(event)
+        + b"\n\n"
+    )
 
 
 def _json_chat(raw: bytes, request_id: str) -> JSONResponse:
