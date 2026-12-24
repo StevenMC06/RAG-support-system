@@ -1,6 +1,6 @@
 # Python backend
 
-This folder is the first slice of a Python port of the RAG support API. The existing Next.js app is unchanged and remains the production path. This service currently exposes the health check and reads the same PostgreSQL tables created by the Prisma migrations.
+This folder is a Python port of the RAG support API. The existing Next.js app is unchanged and remains the production path. This service currently exposes health, PDF upload, and reads or writes the same PostgreSQL tables created by the Prisma migrations.
 
 FastAPI is used because the rest of the API is a small set of JSON (and later SSE) HTTP routes. The current TypeScript handlers are thin request/response functions, and FastAPI maps that shape directly.
 
@@ -18,6 +18,11 @@ source .venv/bin/activate
 pip install -r requirements-dev.txt
 
 export DATABASE_URL=postgresql://rag_user:rag_password@localhost:5433/rag_support
+export AWS_REGION=your-aws-region
+export AWS_BUCKET_NAME=your-development-bucket
+# Omit the static keys to use the AWS default credential chain.
+export AWS_ACCESS_KEY_ID=your-development-access-key
+export AWS_SECRET_ACCESS_KEY=your-development-secret-key
 uvicorn rag_backend.main:app --reload --port 8000
 ```
 
@@ -27,7 +32,13 @@ Health check:
 curl -sS -o /tmp/health.json -w "%{http_code}\n" http://127.0.0.1:8000/api/health
 ```
 
-`{"ok":true}` with HTTP 200 means the database accepted the query and the `vector` extension is installed. `{"ok":false}` with HTTP 503 means the extension is missing or the database check failed. The body does not include the database error.
+`{"ok":true}` with HTTP 200 means the database accepted the query and the `vector` extension is installed. `{"ok":false}` with HTTP 503 means the extension is missing or the database check failed. The health check gives up after about 5 seconds if the database does not answer. The body does not include the database error.
+
+Upload:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/upload -F 'document=@sample.pdf'
+```
 
 Optional Compose service (does not start with the default `docker compose up`):
 
@@ -44,17 +55,20 @@ cd backend
 pytest
 ```
 
-These tests mock database access. They do not prove a live Postgres or pgvector path.
+These tests mock database and S3 access. They do not prove a live Postgres, pgvector, or S3 path.
 
 ## Mapping to current TypeScript routes
 
 | Current route | Python in this slice | Notes |
 | --- | --- | --- |
-| `GET /api/health` (`app/api/health/route.ts`) | `GET /api/health` | Same path, same `{ ok: true }` / `{ ok: false }` body, HTTP 503 when pgvector is missing or the database check fails. |
+| `GET /api/health` (`app/api/health/route.ts`) | `GET /api/health` | Same path, same `{ ok: true }` / `{ ok: false }` body, HTTP 503 when pgvector is missing or the database check fails. Connection and statement timeouts are about 5 seconds. |
 | Prisma `$queryRaw` health query | `rag_backend.db.pgvector_installed` | Same SQL: `SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector') AS installed`. |
+| `POST /api/upload` (`app/api/upload/route.ts`) | `POST /api/upload` | Same multipart field, validation errors, 10 MB limit, sanitized stored filename, `<uuid>.pdf` S3 key, and `{ success: true, document }` body. |
+| `lib/s3.ts` `uploadedToS3` | `rag_backend.s3.upload_pdf` | Explicit keys only when both `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` are set; otherwise the default credential chain. |
+| `prisma.document.create` | `rag_backend.db.create_document` | Inserts into `"Document"` after the S3 upload. |
 | `prisma.document.findMany` / `findUnique` | `list_documents`, `get_document` | Read-only helpers against `"Document"`. No HTTP list route yet. |
-| `prisma.documentChunk` reads | `list_chunks` | Read-only helper against `"DocumentChunk"`. Embeddings are not selected in this slice. |
+| `prisma.documentChunk` reads | `list_chunks` | Read-only helper against `"DocumentChunk"`. Embeddings are not selected yet. |
 
-Upload, extract, search, chat, and the document list HTTP routes are not ported yet. See [PORT_PLAN.md](PORT_PLAN.md).
+Extract, search, chat, and the document list HTTP routes are not ported yet. See [PORT_PLAN.md](PORT_PLAN.md).
 
 The Python service does not run Prisma migrations. Apply them with the existing `npx prisma migrate deploy` flow. Do not change the schema from this folder.

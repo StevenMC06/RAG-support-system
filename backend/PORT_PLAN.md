@@ -1,22 +1,23 @@
 # Python port plan
 
-This plan is based on the current TypeScript routes and libraries, not on older docs. The first slice ports health and read-only database access. The Next.js app stays in place until each later slice matches the behavior below.
+This plan is based on the current TypeScript routes and libraries, not on older docs. Health, read-only database access, and PDF upload are ported. The Next.js app stays in place until each later slice matches the behavior below.
 
 Schema stays on the Prisma migrations. The Python service must use the existing `"Document"` and `"DocumentChunk"` tables, including `DocumentChunk.embedding vector(1536)`.
 
-## Already in this slice
+## Already ported
 
 - `GET /api/health`
   - Query: `SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector') AS installed`
   - HTTP 200 `{ "ok": true }` when the extension is installed
   - HTTP 503 `{ "ok": false }` when the extension is missing
-  - HTTP 503 `{ "ok": false }` when the database check throws
+  - HTTP 503 `{ "ok": false }` when the database check throws or times out after about 5 seconds
   - The response body does not include the database error
 - Read helpers for `"Document"` and `"DocumentChunk"` using the Prisma column names
+- `POST /api/upload` with the TypeScript validation, sanitization, S3 key, and credential rules below
 
 ## Remaining parts, in migration order
 
-### 1. Upload to S3 (`POST /api/upload`)
+### 1. Upload to S3 (`POST /api/upload`) — ported
 
 Keep:
 
