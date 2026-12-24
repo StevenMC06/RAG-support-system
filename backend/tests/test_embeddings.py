@@ -1,3 +1,4 @@
+import os
 from unittest.mock import MagicMock, patch
 
 from rag_backend.embeddings import create_embeddings, create_embeddings_in_batches
@@ -20,6 +21,20 @@ def test_create_embeddings_uses_small_model_and_float_encoding() -> None:
         model="text-embedding-3-small",
         input=["policy"],
         encoding_format="float",
+    )
+
+
+def test_embedding_client_disables_retries() -> None:
+    client = MagicMock()
+    client.embeddings.create.return_value = MagicMock(
+        data=[MagicMock(embedding=[0.1])]
+    )
+    with patch("rag_backend.embeddings.OpenAI", return_value=client) as openai_cls:
+        create_embeddings(["policy"], timeout=12)
+    openai_cls.assert_called_once_with(
+        api_key=os.environ.get("OPENAI_API_KEY"),
+        timeout=12,
+        max_retries=0,
     )
 
 

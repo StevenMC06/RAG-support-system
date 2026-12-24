@@ -155,9 +155,10 @@ def replace_document_chunks(
         deadline = time.monotonic() + (EXTRACT_TRANSACTION_TIMEOUT_MS / 1000)
 
         def embed_before_deadline(texts):
-            if time.monotonic() >= deadline:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
                 raise TimeoutError("extract transaction timed out")
-            return embed_chunks(texts)
+            return embed_chunks(texts, timeout=remaining)
 
         with conn.cursor() as cur:
             cur.execute(

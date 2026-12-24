@@ -10,7 +10,11 @@ EMBEDDING_BATCH_SIZE = 64
 def create_embeddings(texts: list[str], timeout: float | None = None) -> list[list[float]]:
     if not texts:
         return []
-    client = OpenAI(api_key=os.environ.get("OPENAI_API_KEY"), timeout=timeout)
+    client = OpenAI(
+        api_key=os.environ.get("OPENAI_API_KEY"),
+        timeout=timeout,
+        max_retries=0,
+    )
     response = client.embeddings.create(
         model=EMBEDDING_MODEL,
         input=texts,
