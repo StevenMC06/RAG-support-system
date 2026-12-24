@@ -1,6 +1,8 @@
+import json
 import os
 import time
 
+import httpx
 from openai import OpenAI
 
 EMBEDDING_MODEL = "text-embedding-3-small"
@@ -14,6 +16,8 @@ def create_embeddings(
 ) -> list[list[float]]:
     if not texts:
         return []
+    if any(_has_lone_surrogate(text) for text in texts):
+        return _create_embeddings_with_escaped_json(texts, timeout)
     client_kwargs: dict[str, object] = {
         "api_key": os.environ.get("OPENAI_API_KEY"),
         "timeout": timeout,
@@ -27,6 +31,37 @@ def create_embeddings(
         encoding_format="float",
     )
     return [item.embedding for item in response.data]
+
+
+def _has_lone_surrogate(value: str) -> bool:
+    return any(0xD800 <= ord(char) <= 0xDFFF for char in value)
+
+
+def _create_embeddings_with_escaped_json(
+    texts: list[str],
+    timeout: float | None,
+) -> list[list[float]]:
+    base = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
+    payload = json.dumps(
+        {
+            "model": EMBEDDING_MODEL,
+            "input": texts,
+            "encoding_format": "float",
+        },
+        ensure_ascii=True,
+    )
+    response = httpx.post(
+        f"{base}/embeddings",
+        content=payload,
+        headers={
+            "authorization": f"Bearer {os.environ.get('OPENAI_API_KEY', '')}",
+            "content-type": "application/json",
+        },
+        timeout=timeout,
+    )
+    response.raise_for_status()
+    data = response.json()["data"]
+    return [item["embedding"] for item in data]
 
 
 def create_embeddings_in_batches(
