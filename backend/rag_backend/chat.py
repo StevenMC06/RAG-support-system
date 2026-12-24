@@ -5,7 +5,7 @@ import uuid
 from typing import Any
 
 from fastapi import Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from openai import OpenAI
 from starlette.concurrency import run_in_threadpool
 
@@ -148,6 +148,99 @@ def _json_chat(raw: bytes, request_id: str) -> JSONResponse:
 
 
 
+async def _stream_chat(request: Request, request_id: str):
+    raw = await request.body()
+    if await request.is_disconnected():
+        return _json({"success": False, "message": "Request cancelled"}, 499, request_id)
+
+    try:
+        body = _parse_body(raw)
+    except Exception:
+        return _json({"success": False, "message": "Invalid request body"}, 400, request_id)
+
+    question = body.get("question") if isinstance(body, dict) else None
+    if not _valid_question(question):
+        return _json({"success": False, "message": "Invalid question"}, 400, request_id)
+
+    trimmed = _js_trim(question)
+    try:
+        results = await run_in_threadpool(retrieve_chunks, trimmed, 5)
+    except Exception:
+        logger.exception("Chat failed")
+        return _json({"success": False, "message": "Chat failed"}, 500, request_id)
+
+    if await request.is_disconnected():
+        return _json({"success": False, "message": "Request cancelled"}, 499, request_id)
+
+    stream = None
+    if results:
+        try:
+            stream = await run_in_threadpool(
+                lambda: _client().chat.completions.create(
+                    model=MODEL,
+                    temperature=0,
+                    messages=_messages(trimmed, results),
+                    stream=True,
+                    stream_options={"include_usage": True},
+                )
+            )
+        except Exception:
+            logger.exception("Chat failed")
+            return _json({"success": False, "message": "Chat failed"}, 500, request_id)
+        if await request.is_disconnected():
+            stream.close()
+            return _json({"success": False, "message": "Request cancelled"}, 499, request_id)
+
+    async def events():
+        try:
+            yield encode_chat_event({"type": "sources", "citations": _citations(results)})
+            if stream is None:
+                yield encode_chat_event({"type": "delta", "text": FALLBACK})
+            else:
+                stopped = False
+                has_text = False
+                for chunk in stream:
+                    if await request.is_disconnected():
+                        return
+                    for choice in chunk.choices:
+                        text = choice.delta.content
+                        if text:
+                            if stopped:
+                                raise RuntimeError("Unexpected text after completion")
+                            has_text = True
+                            yield encode_chat_event({"type": "delta", "text": text})
+                        if choice.finish_reason:
+                            if choice.finish_reason != "stop":
+                                raise RuntimeError("Incomplete model response")
+                            stopped = True
+                if not stopped or not has_text:
+                    raise RuntimeError("Incomplete model response")
+            yield encode_chat_event({"type": "done"})
+        except Exception:
+            if await request.is_disconnected():
+                return
+            logger.exception("Chat stream interrupted")
+            yield encode_chat_event(
+                {"type": "error", "message": "Answer interrupted. Please try again."}
+            )
+        finally:
+            if stream is not None:
+                stream.close()
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream; charset=utf-8",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+            "X-Request-ID": request_id,
+            "Vary": "Accept",
+        },
+    )
+
+
 async def post_chat(request: Request):
     request_id = str(uuid.uuid4())
+    if _wants_stream(request.headers.get("accept") or ""):
+        return await _stream_chat(request, request_id)
     return await run_in_threadpool(_json_chat, await request.body(), request_id)
