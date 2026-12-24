@@ -133,6 +133,84 @@ def create_document(
     return row
 
 
+EXTRACT_TRANSACTION_TIMEOUT_MS = 300000
+EXTRACT_LOCK_NAMESPACE = 72841
+
+
+def replace_document_chunks(
+    document_id: int,
+    chunks: list[dict[str, Any]],
+    embed_chunks,
+) -> dict[str, Any]:
+    with connect() as conn:
+        conn.execute(
+            "SELECT set_config('statement_timeout', %s, true)",
+            (str(EXTRACT_TRANSACTION_TIMEOUT_MS),),
+        )
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT pg_try_advisory_xact_lock(%s, %s) AS acquired",
+                (EXTRACT_LOCK_NAMESPACE, document_id),
+            )
+            lock = cur.fetchone()
+            if not lock or not lock.get("acquired"):
+                conn.rollback()
+                return {"kind": "busy"}
+
+            try:
+                embeddings = embed_chunks([chunk["content"] for chunk in chunks])
+            except Exception:
+                conn.rollback()
+                return {"kind": "embeddings_failed"}
+
+            if len(embeddings) != len(chunks):
+                conn.rollback()
+                return {"kind": "embeddings_failed"}
+
+            cur.execute(
+                'DELETE FROM "DocumentChunk" WHERE "documentId" = %s',
+                (document_id,),
+            )
+            for chunk in chunks:
+                cur.execute(
+                    '''
+                    INSERT INTO "DocumentChunk"
+                        ("documentId", "chunkIndex", content, "tokenCount")
+                    VALUES (%s, %s, %s, %s)
+                    ''',
+                    (
+                        document_id,
+                        chunk["chunkIndex"],
+                        chunk["content"],
+                        chunk["tokenCount"],
+                    ),
+                )
+
+            written = 0
+            for index, chunk in enumerate(chunks):
+                vector = "[" + ",".join(str(value) for value in embeddings[index]) + "]"
+                cur.execute(
+                    '''
+                    UPDATE "DocumentChunk"
+                    SET embedding = %s::vector
+                    WHERE "documentId" = %s
+                      AND "chunkIndex" = %s
+                    ''',
+                    (vector, document_id, chunk["chunkIndex"]),
+                )
+                written += cur.rowcount
+
+            if written != len(chunks):
+                raise RuntimeError("Failed to save all embeddings")
+
+            cur.execute(
+                'UPDATE "Document" SET status = %s WHERE id = %s',
+                ("processed", document_id),
+            )
+        conn.commit()
+    return {"kind": "success", "count": written, "embeddings": embeddings}
+
+
 def list_chunks(document_id: int) -> list[dict[str, Any]]:
     with connect() as conn:
         with conn.cursor() as cur:
