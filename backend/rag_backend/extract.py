@@ -4,7 +4,7 @@ from typing import Any
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
-from rag_backend import db, s3
+from rag_backend import db, embeddings, s3
 from rag_backend.chunking import chunk_text
 from rag_backend.pdf import extract_pdf_text
 
@@ -63,10 +63,32 @@ async def post_extract(request: Request) -> JSONResponse:
     if not chunks:
         return _error("The PDF did not contain any text", 422)
 
+    try:
+        saved = db.replace_document_chunks(
+            document_id,
+            chunks,
+            embeddings.create_embeddings_in_batches,
+        )
+    except Exception:
+        logger.exception("Chunk save failed")
+        return _error("Unable to extract the document", 500)
+
+    if saved["kind"] == "busy":
+        return _error("Document extraction already in progress", 409)
+    if saved["kind"] == "embeddings_failed":
+        logger.error("Embedding creation failed")
+        return _error("Unable to create embeddings", 502)
+    if saved["kind"] != "success":
+        return _error("Unable to extract the document", 500)
+
+    saved_embeddings = saved["embeddings"]
     return JSONResponse(
         {
-            "success": False,
-            "message": "Unable to extract the document",
-        },
-        status_code=500,
+            "success": True,
+            "documentId": document_id,
+            "chunkCount": len(chunks),
+            "embeddingCount": len(saved_embeddings),
+            "embeddingDimensions": len(saved_embeddings[0]) if saved_embeddings else 0,
+            "updatedEmbeddings": saved["count"],
+        }
     )

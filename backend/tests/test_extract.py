@@ -101,22 +101,83 @@ def test_returns_422_when_pdf_has_no_text(client: TestClient) -> None:
     }
 
 
-def test_does_not_mark_processed_before_embeddings(client: TestClient) -> None:
-    document = {"id": 1, "storagePath": "file.pdf", "status": "uploaded"}
-    with patch(
-        "rag_backend.extract.db.get_document",
-        return_value=document,
-    ), patch(
-        "rag_backend.extract.s3.download_pdf",
-        return_value=b"%PDF",
-    ), patch(
-        "rag_backend.extract.extract_pdf_text",
-        return_value="Refunds are available within 30 days.",
+def _extract_ready_patches():
+    return (
+        patch(
+            "rag_backend.extract.db.get_document",
+            return_value={"id": 1, "storagePath": "file.pdf", "status": "uploaded"},
+        ),
+        patch("rag_backend.extract.s3.download_pdf", return_value=b"%PDF"),
+        patch(
+            "rag_backend.extract.extract_pdf_text",
+            return_value="Refunds are available within 30 days.",
+        ),
+    )
+
+
+def test_returns_409_when_extract_lock_is_busy(client: TestClient) -> None:
+    get_document, download_pdf, extract_pdf_text = _extract_ready_patches()
+    with get_document, download_pdf, extract_pdf_text, patch(
+        "rag_backend.extract.db.replace_document_chunks",
+        return_value={"kind": "busy"},
+    ), patch("rag_backend.extract.embeddings.create_embeddings_in_batches") as embed:
+        response = client.post("/api/extract", json={"documentId": 1})
+    assert response.status_code == 409
+    assert response.json() == {
+        "success": False,
+        "message": "Document extraction already in progress",
+    }
+    embed.assert_not_called()
+
+
+def test_returns_502_when_embeddings_fail(client: TestClient) -> None:
+    get_document, download_pdf, extract_pdf_text = _extract_ready_patches()
+    with get_document, download_pdf, extract_pdf_text, patch(
+        "rag_backend.extract.db.replace_document_chunks",
+        return_value={"kind": "embeddings_failed"},
     ):
         response = client.post("/api/extract", json={"documentId": 1})
-    assert document["status"] == "uploaded"
+    assert response.status_code == 502
+    assert response.json() == {
+        "success": False,
+        "message": "Unable to create embeddings",
+    }
+
+
+def test_returns_500_when_saving_chunks_fails(client: TestClient) -> None:
+    get_document, download_pdf, extract_pdf_text = _extract_ready_patches()
+    with get_document, download_pdf, extract_pdf_text, patch(
+        "rag_backend.extract.db.replace_document_chunks",
+        side_effect=RuntimeError("write failed"),
+    ):
+        response = client.post("/api/extract", json={"documentId": 1})
     assert response.status_code == 500
     assert response.json() == {
         "success": False,
         "message": "Unable to extract the document",
     }
+
+
+def test_successful_extract_returns_chunk_and_embedding_counts(
+    client: TestClient,
+) -> None:
+    get_document, download_pdf, extract_pdf_text = _extract_ready_patches()
+    with get_document, download_pdf, extract_pdf_text, patch(
+        "rag_backend.extract.db.replace_document_chunks",
+        return_value={
+            "kind": "success",
+            "count": 1,
+            "embeddings": [[0.1, 0.2]],
+        },
+    ) as replace:
+        response = client.post("/api/extract", json={"documentId": 1})
+    assert response.status_code == 200
+    assert response.json() == {
+        "success": True,
+        "documentId": 1,
+        "chunkCount": 1,
+        "embeddingCount": 1,
+        "embeddingDimensions": 2,
+        "updatedEmbeddings": 1,
+    }
+    replace.assert_called_once()
