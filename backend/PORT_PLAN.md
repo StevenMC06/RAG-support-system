@@ -1,6 +1,6 @@
 # Python port plan
 
-This plan is based on the current TypeScript routes and libraries, not on older docs. Health, upload, extraction, embeddings, and the transactional chunk replace are ported. The Next.js app stays in place until each later slice matches the behavior below.
+This plan is based on the current TypeScript routes and libraries, not on older docs. Health, upload, extraction, search, chat, and the document list are ported. The Next.js app stays in place until each later slice matches the behavior below.
 
 Schema stays on the Prisma migrations. The Python service must use the existing `"Document"` and `"DocumentChunk"` tables, including `DocumentChunk.embedding vector(1536)`.
 
@@ -17,6 +17,7 @@ Schema stays on the Prisma migrations. The Python service must use the existing 
 - PDF text extraction, `cl100k_base` chunking, embeddings, the advisory lock, and the transactional replace that marks a document processed
 - `POST /api/search` and `retrieveChunks`
 - `POST /api/chat`, including streaming and the JSON fallback
+- `GET /api/upload` document list
 
 ## Remaining parts, in migration order
 
@@ -149,7 +150,7 @@ Streaming (only when `Accept` includes `text/event-stream` with omitted `q` or `
 - Cancelled request: HTTP 499 `{ success: false, message: "Request cancelled" }` when the stream has not started; abort retrieval/generation; do not start the model if cancelled during retrieval
 - Stop/cancel must not mark a partial answer complete
 
-### 8. Document list (`GET /api/upload`)
+### 8. Document list (`GET /api/upload`) — ported
 
 Keep:
 
@@ -157,7 +158,7 @@ Keep:
 - Success `{ success: true, documents }`
 - HTTP 500 `{ success: false, error: "Unable to list documents" }` on failure
 
-The Python `list_documents` helper already uses the same order and cap. This slice does not expose the HTTP route.
+The Python `GET /api/upload` route uses the same order and cap.
 
 ## Status codes the Python port must keep
 
@@ -178,7 +179,7 @@ The Python `list_documents` helper already uses the same order and cap. This sli
 - Health reports database connectivity only through HTTP 503 `{ ok: false }`. There is no separate `database` field.
 - `documentation/operations/aws-and-s3.md` still describes keys as `<uuid>.<ext>`. Current `lib/s3.ts` always writes `<uuid>.pdf`.
 - Upload checks MIME type `application/pdf` only. It does not inspect PDF magic bytes.
-- Search measures question length with JavaScript `string.length` (UTF-16 code units). The Python search route uses the same UTF-16 length. Chat is not ported yet.
+- Search and chat measure question length with JavaScript `string.length` (UTF-16 code units). The Python routes use the same UTF-16 length.
 - Extract accepts `documentId` only when `typeof === "number"` and `Number.isInteger`. JSON `1.0` is an integer in JavaScript. String `"1"` is rejected.
 - JSON chat fallback omits `question`; a successful model answer includes it.
 - The extract transaction stays open during embedding calls. A Python port that commits earlier would change lock and rollback behavior.

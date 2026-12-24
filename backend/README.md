@@ -67,7 +67,8 @@ These tests mock database and S3 access. They do not prove a live Postgres, pgve
 | `POST /api/upload` (`app/api/upload/route.ts`) | `POST /api/upload` | Same multipart field, validation errors, 10 MB limit, sanitized stored filename, `<uuid>.pdf` S3 key, and `{ success: true, document }` body. |
 | `lib/s3.ts` `uploadedToS3` | `rag_backend.s3.upload_pdf` | Explicit keys only when both `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` are set; otherwise the default credential chain. |
 | `prisma.document.create` | `rag_backend.db.create_document` | Inserts into `"Document"` after the S3 upload. |
-| `prisma.document.findMany` / `findUnique` | `list_documents`, `get_document` | Read-only helpers against `"Document"`. No HTTP list route yet. |
+| `prisma.document.findMany` / `findUnique` | `list_documents`, `get_document` | Read helpers against `"Document"`. |
+| `GET /api/upload` (`app/api/upload/route.ts`) | `GET /api/upload` | Newest first, capped at 100, `{ success: true, documents }`, and HTTP 500 `Unable to list documents` on failure. |
 | `prisma.documentChunk` reads | `list_chunks` | Read-only helper against `"DocumentChunk"`. Embeddings are not selected yet. |
 | `POST /api/extract` (`app/api/extract/route.ts`) | `POST /api/extract` | Same validation, 400/404/409/422/500/502 bodies, success body, embedding batches of 64, advisory lock, transactional replace, and `processed` status. |
 | `lib/chunkTest.ts` | `rag_backend.chunking.chunk_text` | Same tokenizer, cleaning, sentence split, and overlap rules. |
@@ -77,6 +78,6 @@ These tests mock database and S3 access. They do not prove a live Postgres, pgve
 | `lib/retrieval.ts` `retrieveChunks` | `rag_backend.retrieval.retrieve_chunks` | Embeds the trimmed question, requires a finite 1536-dimension vector, and searches chunks with a non-null embedding. |
 | `POST /api/chat` (`app/api/chat/route.ts`) | `POST /api/chat` | Same question validation, retrieval, `gpt-4.1-mini` prompt, JSON fallback, SSE events, and `X-Request-ID` header. |
 
-PDF text is extracted with the same `pdf-parse` engine as the TypeScript route, including its default `-- n of m --` page markers. The document list HTTP route is not ported yet. See [PORT_PLAN.md](PORT_PLAN.md).
+PDF text is extracted with the same `pdf-parse` engine as the TypeScript route, including its default `-- n of m --` page markers. See [PORT_PLAN.md](PORT_PLAN.md).
 
 The Python service does not run Prisma migrations. Apply them with the existing `npx prisma migrate deploy` flow. Do not change the schema from this folder.
