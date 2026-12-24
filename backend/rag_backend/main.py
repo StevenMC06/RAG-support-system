@@ -1,9 +1,10 @@
 import logging
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from rag_backend import db
+from rag_backend.upload import post_upload
 
 logger = logging.getLogger(__name__)
 
@@ -19,3 +20,8 @@ def health() -> JSONResponse:
     except Exception:
         logger.exception("Health check failed")
         return JSONResponse({"ok": False}, status_code=503)
+
+
+@app.post("/api/upload")
+async def upload(request: Request) -> JSONResponse:
+    return await post_upload(request)
