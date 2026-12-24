@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 
 from rag_backend import db
 from rag_backend.extract import post_extract
+from rag_backend.search import post_search
 from rag_backend.upload import post_upload
 
 logger = logging.getLogger(__name__)
@@ -31,3 +32,8 @@ async def upload(request: Request) -> JSONResponse:
 @app.post("/api/extract")
 async def extract(request: Request) -> JSONResponse:
     return await post_extract(request)
+
+
+@app.post("/api/search")
+async def search(request: Request) -> JSONResponse:
+    return await post_search(request)
