@@ -7,7 +7,7 @@ from rag_backend import db
 from rag_backend.chat import post_chat
 from rag_backend.extract import post_extract
 from rag_backend.search import post_search
-from rag_backend.upload import post_upload
+from rag_backend.upload import get_upload, post_upload
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +28,11 @@ def health() -> JSONResponse:
 @app.post("/api/upload")
 async def upload(request: Request) -> JSONResponse:
     return await post_upload(request)
+
+
+@app.get("/api/upload")
+def list_uploaded_documents() -> JSONResponse:
+    return get_upload()
 
 
 @app.post("/api/extract")

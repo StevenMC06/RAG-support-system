@@ -20,6 +20,15 @@ def _error(message: str, status: int) -> JSONResponse:
     return JSONResponse({"success": False, "error": message}, status_code=status)
 
 
+def get_upload() -> JSONResponse:
+    try:
+        documents = [serialize_document(row) for row in db.list_documents(100)]
+        return JSONResponse({"success": True, "documents": documents})
+    except Exception:
+        logger.exception("Document list failed")
+        return _error("Unable to list documents", 500)
+
+
 def serialize_document(row: dict[str, Any]) -> dict[str, Any]:
     document = dict(row)
     uploaded_at = document.get("uploadedAt")
