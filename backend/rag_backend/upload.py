@@ -8,6 +8,7 @@ from starlette.datastructures import UploadFile
 
 from rag_backend import db, s3
 from rag_backend.filenames import sanitize_stored_filename
+from rag_backend.multipart import InvalidMultipart, document_filename_from_multipart
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +42,17 @@ async def post_upload(request: Request) -> JSONResponse:
     if not _is_form_content_type(request):
         return _error("Invalid request body", 400)
 
+    raw_filename = None
+    media_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if media_type == "multipart/form-data":
+        try:
+            raw_filename = document_filename_from_multipart(
+                await request.body(),
+                request.headers.get("content-type", ""),
+            )
+        except InvalidMultipart:
+            return _error("Invalid request body", 400)
+
     try:
         form = await request.form()
     except Exception:
@@ -60,7 +72,9 @@ async def post_upload(request: Request) -> JSONResponse:
     try:
         s3_key = s3.upload_pdf(body, uploaded.content_type)
         document = db.create_document(
-            filename=sanitize_stored_filename(uploaded.filename or ""),
+            filename=sanitize_stored_filename(
+                raw_filename if raw_filename is not None else (uploaded.filename or "")
+            ),
             storage_path=s3_key,
             file_type=uploaded.content_type,
             file_size=len(body),

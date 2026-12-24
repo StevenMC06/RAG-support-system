@@ -123,6 +123,68 @@ def test_sanitizes_stored_filename_without_changing_upload_name(client: TestClie
     assert create_document.call_args.kwargs["storage_path"] == "uuid.pdf"
 
 
+def _raw_upload(client: TestClient, filename_header: str):
+    boundary = "----bound"
+    body = (
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="document"; {filename_header}\r\n'
+        "Content-Type: application/pdf\r\n\r\n"
+        "pdf\r\n"
+        f"--{boundary}--\r\n"
+    ).encode("latin1")
+    with patch("rag_backend.upload.s3.upload_pdf", return_value="uuid.pdf"), patch(
+        "rag_backend.upload.db.create_document",
+        side_effect=lambda **kwargs: {"id": 1, "filename": kwargs["filename"]},
+    ) as create_document:
+        response = client.post(
+            "/api/upload",
+            content=body,
+            headers={"content-type": f"multipart/form-data; boundary={boundary}"},
+        )
+        stored = (
+            create_document.call_args.kwargs["filename"]
+            if create_document.call_args
+            else None
+        )
+    return response, stored
+
+
+def test_decodes_percent_0a_in_filename_then_strips_the_newline(
+    client: TestClient,
+) -> None:
+    response, stored = _raw_upload(client, 'filename="new%0Aline.pdf"')
+    assert response.status_code == 200
+    assert stored == "newline.pdf"
+
+
+def test_decodes_percent_0d_in_filename_then_strips_the_return(
+    client: TestClient,
+) -> None:
+    response, stored = _raw_upload(client, 'filename="new%0Dline.pdf"')
+    assert response.status_code == 200
+    assert stored == "newline.pdf"
+
+
+def test_decodes_percent_22_in_filename(client: TestClient) -> None:
+    response, stored = _raw_upload(client, 'filename="foo%22bar.pdf"')
+    assert response.status_code == 200
+    assert stored == 'foo"bar.pdf'
+
+
+def test_rejects_raw_newline_in_filename_header(client: TestClient) -> None:
+    response, stored = _raw_upload(client, 'filename="new\nline.pdf"')
+    assert response.status_code == 400
+    assert response.json() == {"success": False, "error": "Invalid request body"}
+    assert stored is None
+
+
+def test_rejects_escaped_quote_in_filename_header(client: TestClient) -> None:
+    response, stored = _raw_upload(client, 'filename="foo\\"bar.pdf"')
+    assert response.status_code == 400
+    assert response.json() == {"success": False, "error": "Invalid request body"}
+    assert stored is None
+
+
 def test_returns_safe_error_when_storage_fails(client: TestClient) -> None:
     with patch(
         "rag_backend.upload.s3.upload_pdf",
