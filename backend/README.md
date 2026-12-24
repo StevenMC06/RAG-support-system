@@ -1,6 +1,6 @@
 # Python backend
 
-This folder is a Python port of the RAG support API. The existing Next.js app is unchanged and remains the production path. This service currently exposes health, PDF upload, PDF text extraction, chunking, and search, and reads or writes the same PostgreSQL tables created by the Prisma migrations.
+This folder is a Python port of the RAG support API. The existing Next.js app is unchanged and remains the production path. This service currently exposes health, PDF upload, PDF text extraction, chunking, search, and chat, and reads or writes the same PostgreSQL tables created by the Prisma migrations.
 
 FastAPI is used because the rest of the API is a small set of JSON (and later SSE) HTTP routes. The current TypeScript handlers are thin request/response functions, and FastAPI maps that shape directly.
 
@@ -75,7 +75,8 @@ These tests mock database and S3 access. They do not prove a live Postgres, pgve
 | `lib/embeddings.ts` | `rag_backend.embeddings` | `text-embedding-3-small`, float encoding, batches of 64. |
 | `POST /api/search` (`app/api/search/route.ts`) | `POST /api/search` | Same question validation, trimmed question, 5-result limit, cosine-distance ordering, and `{ success, question, results }` body. |
 | `lib/retrieval.ts` `retrieveChunks` | `rag_backend.retrieval.retrieve_chunks` | Embeds the trimmed question, requires a finite 1536-dimension vector, and searches chunks with a non-null embedding. |
+| `POST /api/chat` (`app/api/chat/route.ts`) | `POST /api/chat` | Same question validation, retrieval, `gpt-4.1-mini` prompt, JSON fallback, SSE events, and `X-Request-ID` header. |
 
-PDF text is extracted with the same `pdf-parse` engine as the TypeScript route, including its default `-- n of m --` page markers. Chat and the document list HTTP routes are not ported yet. See [PORT_PLAN.md](PORT_PLAN.md).
+PDF text is extracted with the same `pdf-parse` engine as the TypeScript route, including its default `-- n of m --` page markers. The document list HTTP route is not ported yet. See [PORT_PLAN.md](PORT_PLAN.md).
 
 The Python service does not run Prisma migrations. Apply them with the existing `npx prisma migrate deploy` flow. Do not change the schema from this folder.

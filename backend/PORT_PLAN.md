@@ -16,6 +16,7 @@ Schema stays on the Prisma migrations. The Python service must use the existing 
 - `POST /api/upload` with the TypeScript validation, sanitization, S3 key, and credential rules below
 - PDF text extraction, `cl100k_base` chunking, embeddings, the advisory lock, and the transactional replace that marks a document processed
 - `POST /api/search` and `retrieveChunks`
+- `POST /api/chat`, including streaming and the JSON fallback
 
 ## Remaining parts, in migration order
 
@@ -117,7 +118,7 @@ Keep:
 - Attach request ID and stage timing (`timeRequest("POST /api/search")`)
 - Do not log the question text on failure
 
-### 7. Chat, including streaming (`POST /api/chat`)
+### 7. Chat, including streaming (`POST /api/chat`) — ported
 
 Keep for both JSON and streaming:
 
