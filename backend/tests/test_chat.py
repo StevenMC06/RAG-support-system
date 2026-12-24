@@ -1,6 +1,12 @@
+import socket
+import threading
+import time
 from unittest.mock import MagicMock, patch
 
+import uvicorn
 from fastapi.testclient import TestClient
+
+from rag_backend.main import app
 
 
 MATCH = [
@@ -112,3 +118,107 @@ def test_stream_error_does_not_emit_done(client: TestClient) -> None:
     assert "Answer interrupted. Please try again." in response.text
     assert "event: done" not in response.text
     assert "Partial" in response.text
+
+
+class _SlowStream:
+    def __init__(self) -> None:
+        self.closed = threading.Event()
+        self.started = threading.Event()
+
+    def __iter__(self):
+        self.started.set()
+        yield MagicMock(
+            choices=[MagicMock(delta=MagicMock(content="t1"), finish_reason=None)]
+        )
+        for index in range(2, 6):
+            if self.closed.wait(0.2):
+                return
+            time.sleep(0.3)
+            yield MagicMock(
+                choices=[
+                    MagicMock(delta=MagicMock(content=f"t{index}"), finish_reason=None)
+                ]
+            )
+        yield MagicMock(
+            choices=[MagicMock(delta=MagicMock(content=None), finish_reason="stop")]
+        )
+
+    def close(self) -> None:
+        self.closed.set()
+
+
+def _serve() -> tuple[uvicorn.Server, threading.Thread, int]:
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()
+    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    for _ in range(50):
+        if server.started:
+            break
+        time.sleep(0.05)
+    return server, thread, port
+
+
+def test_disconnect_before_stream_closes_the_model_call() -> None:
+    stream = _SlowStream()
+    client = MagicMock()
+    client.chat.completions.create.side_effect = lambda **kwargs: (
+        time.sleep(0.8) or stream
+    )
+    server, thread, port = _serve()
+    try:
+        with patch("rag_backend.chat.retrieve_chunks", return_value=MATCH), patch(
+            "rag_backend.chat._client",
+            return_value=client,
+        ):
+            sock = socket.create_connection(("127.0.0.1", port), timeout=3)
+            body = b'{"question":"Question"}'
+            sock.sendall(
+                b"POST /api/chat HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                b"Content-Type: application/json\r\nAccept: text/event-stream\r\n"
+                b"Content-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body
+            )
+            time.sleep(0.2)
+            sock.close()
+            deadline = time.time() + 2
+            while time.time() < deadline and not client.close.called:
+                time.sleep(0.05)
+            client.close.assert_called()
+    finally:
+        server.should_exit = True
+        thread.join(timeout=2)
+
+
+def test_disconnect_mid_stream_closes_the_model_stream() -> None:
+    stream = _SlowStream()
+    client = MagicMock()
+    client.chat.completions.create.return_value = stream
+    server, thread, port = _serve()
+    try:
+        with patch("rag_backend.chat.retrieve_chunks", return_value=MATCH), patch(
+            "rag_backend.chat._client",
+            return_value=client,
+        ):
+            sock = socket.create_connection(("127.0.0.1", port), timeout=3)
+            body = b'{"question":"Question"}'
+            sock.sendall(
+                b"POST /api/chat HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                b"Content-Type: application/json\r\nAccept: text/event-stream\r\n"
+                b"Content-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body
+            )
+            sock.settimeout(3)
+            data = b""
+            while b"event: delta" not in data:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+            sock.close()
+            assert stream.closed.wait(2)
+    finally:
+        server.should_exit = True
+        thread.join(timeout=2)
