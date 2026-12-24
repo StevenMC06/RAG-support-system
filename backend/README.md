@@ -6,7 +6,7 @@ FastAPI is used because the rest of the API is a small set of JSON (and later SS
 
 ## Run locally
 
-Prerequisites: Python 3.12, the Compose Postgres service, and applied Prisma migrations.
+Prerequisites: Python 3.12, Node.js, the Compose Postgres service, and applied Prisma migrations. PDF text extraction runs the same `pdf-parse` engine as the TypeScript route.
 
 ```bash
 docker compose up -d postgres
@@ -74,6 +74,6 @@ These tests mock database and S3 access. They do not prove a live Postgres, pgve
 | `lib/s3.ts` `downloadFromS3` | `rag_backend.s3.download_pdf` | Reads the stored object key from the configured bucket. |
 | `lib/embeddings.ts` | `rag_backend.embeddings` | `text-embedding-3-small`, float encoding, batches of 64. |
 
-PDF text is extracted with `pypdf`, then joined with the same default page markers that `pdf-parse` adds (`-- n of m --`). Search, chat, and the document list HTTP routes are not ported yet. See [PORT_PLAN.md](PORT_PLAN.md).
+PDF text is extracted with the same `pdf-parse` engine as the TypeScript route, including its default `-- n of m --` page markers. Search, chat, and the document list HTTP routes are not ported yet. See [PORT_PLAN.md](PORT_PLAN.md).
 
 The Python service does not run Prisma migrations. Apply them with the existing `npx prisma migrate deploy` flow. Do not change the schema from this folder.

@@ -1,21 +1,19 @@
-from io import BytesIO
+import os
+import subprocess
+from pathlib import Path
 
-from pypdf import PdfReader
+SCRIPT = Path(__file__).resolve().parents[1] / "extract_pdf.mjs"
+DEFAULT_ROOT = Path(__file__).resolve().parents[2]
 
 
 def extract_pdf_text(data: bytes) -> str:
-    reader = PdfReader(BytesIO(data))
-    pages = []
-    try:
-        for page in reader.pages:
-            pages.append((page.extract_text() or "").rstrip("\n"))
-    finally:
-        stream = getattr(reader, "stream", None)
-        if stream is not None:
-            stream.close()
-
-    total = len(pages)
-    text = ""
-    for index, page_text in enumerate(pages, start=1):
-        text += f"{page_text}\n\n-- {index} of {total} --\n\n"
-    return text
+    completed = subprocess.run(
+        ["node", str(SCRIPT)],
+        input=data,
+        cwd=os.environ.get("PDF_PARSE_ROOT", str(DEFAULT_ROOT)),
+        capture_output=True,
+        check=False,
+    )
+    if completed.returncode != 0:
+        raise RuntimeError("Unable to read text from the PDF")
+    return completed.stdout.decode("utf-8")
