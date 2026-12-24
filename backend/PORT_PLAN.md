@@ -1,6 +1,6 @@
 # Python port plan
 
-This plan is based on the current TypeScript routes and libraries, not on older docs. Health, read-only database access, and PDF upload are ported. The Next.js app stays in place until each later slice matches the behavior below.
+This plan is based on the current TypeScript routes and libraries, not on older docs. Health, read-only database access, PDF upload, PDF text extraction, and chunking are ported. The Next.js app stays in place until each later slice matches the behavior below.
 
 Schema stays on the Prisma migrations. The Python service must use the existing `"Document"` and `"DocumentChunk"` tables, including `DocumentChunk.embedding vector(1536)`.
 
@@ -14,6 +14,7 @@ Schema stays on the Prisma migrations. The Python service must use the existing 
   - The response body does not include the database error
 - Read helpers for `"Document"` and `"DocumentChunk"` using the Prisma column names
 - `POST /api/upload` with the TypeScript validation, sanitization, S3 key, and credential rules below
+- PDF text extraction and `cl100k_base` chunking, including the extract route steps that happen before embeddings
 
 ## Remaining parts, in migration order
 
@@ -48,7 +49,7 @@ S3 credentials (`lib/s3.ts`):
 - Region comes from `AWS_REGION`; bucket from `AWS_BUCKET_NAME`
 - Upload `ContentType` is the file type (`application/pdf`)
 
-### 2. PDF extraction and chunking (`POST /api/extract`, before embeddings)
+### 2. PDF extraction and chunking (`POST /api/extract`, before embeddings) — ported
 
 Keep:
 
@@ -65,6 +66,9 @@ Keep:
 - Text cleaning: `\r\n` to `\n`, collapse spaces/tabs, collapse 3+ newlines to `\n\n`, trim
 - HTTP 500 `{ success: false, message: "Unable to extract the document" }` if chunking throws
 - HTTP 422 `{ success: false, message: "The PDF did not contain any text" }` when chunking returns no chunks
+- Failed extraction before the later transaction leaves `Document.status` unchanged
+
+The TypeScript success path cannot be separated from embeddings and the transactional replace. After chunks are produced, the Python route currently returns HTTP 500 `{ success: false, message: "Unable to extract the document" }` and does not mark the document processed.
 
 ### 3. Embeddings in batches of 64
 

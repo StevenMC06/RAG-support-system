@@ -1,6 +1,6 @@
 # Python backend
 
-This folder is a Python port of the RAG support API. The existing Next.js app is unchanged and remains the production path. This service currently exposes health, PDF upload, and reads or writes the same PostgreSQL tables created by the Prisma migrations.
+This folder is a Python port of the RAG support API. The existing Next.js app is unchanged and remains the production path. This service currently exposes health, PDF upload, PDF text extraction, and chunking, and reads or writes the same PostgreSQL tables created by the Prisma migrations.
 
 FastAPI is used because the rest of the API is a small set of JSON (and later SSE) HTTP routes. The current TypeScript handlers are thin request/response functions, and FastAPI maps that shape directly.
 
@@ -68,7 +68,10 @@ These tests mock database and S3 access. They do not prove a live Postgres, pgve
 | `prisma.document.create` | `rag_backend.db.create_document` | Inserts into `"Document"` after the S3 upload. |
 | `prisma.document.findMany` / `findUnique` | `list_documents`, `get_document` | Read-only helpers against `"Document"`. No HTTP list route yet. |
 | `prisma.documentChunk` reads | `list_chunks` | Read-only helper against `"DocumentChunk"`. Embeddings are not selected yet. |
+| `POST /api/extract` validation, download, PDF parse, and chunking | `POST /api/extract` | Same 400/404/422/500/502 bodies for those steps. `cl100k_base` chunking uses target 500, max 600, overlap 75. |
+| `lib/chunkTest.ts` | `rag_backend.chunking.chunk_text` | Same tokenizer, cleaning, sentence split, and overlap rules. |
+| `lib/s3.ts` `downloadFromS3` | `rag_backend.s3.download_pdf` | Reads the stored object key from the configured bucket. |
 
-Extract, search, chat, and the document list HTTP routes are not ported yet. See [PORT_PLAN.md](PORT_PLAN.md).
+The extract route stops after chunking. Embeddings, the advisory lock, the transactional chunk replace, and the `processed` status are later slices, so a request that would succeed in TypeScript currently returns HTTP 500 `{ success: false, message: "Unable to extract the document" }` and leaves the document status unchanged. Search, chat, and the document list HTTP routes are not ported yet. See [PORT_PLAN.md](PORT_PLAN.md).
 
 The Python service does not run Prisma migrations. Apply them with the existing `npx prisma migrate deploy` flow. Do not change the schema from this folder.
