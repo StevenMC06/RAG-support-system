@@ -1,0 +1,23 @@
+{% extends "admin/base.html" %}
+{% block title %}Documents{% endblock %}
+{% block content %}
+<section
+  aria-labelledby="documents-heading"
+  data-region="documents"
+  hx-target="#documents"
+  hx-disabled-elt="#documents-section-refresh, #documents .button"
+>
+  <div class="section-header">
+    <div>
+      <h1 class="page-title" id="documents-heading">Documents</h1>
+      <p class="section-status" id="documents-status" role="status" data-loading="Loading documents">Loading documents</p>
+    </div>
+    <button class="button" id="documents-section-refresh" type="button" hx-get="/admin/documents">Refresh</button>
+  </div>
+  <div class="panel" id="documents" aria-busy="true" hx-get="/admin/documents" hx-trigger="load">
+    <div class="skeleton" aria-hidden="true"><span></span><span></span><span></span></div>
+    <noscript><div class="message"><p>This page needs JavaScript.</p></div></noscript>
+  </div>
+  <template id="documents-error">{% include "admin/_error.html" %}</template>
+</section>
+{% endblock %}

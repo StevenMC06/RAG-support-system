@@ -49,6 +49,26 @@ docker compose --profile python up -d --build backend
 
 Inside Compose the backend uses hostname `postgres` and port `5432`.
 
+## Admin page
+
+With the service running, open <http://127.0.0.1:8000/admin>. The page lists the newest 100 documents and is read-only.
+
+| Route | Returns |
+| --- | --- |
+| `GET /admin` | The page, which then requests the list |
+| `GET /admin/documents` | The list as an HTML fragment, or HTTP 500 with an error fragment |
+| `GET /admin/static/...` | Stylesheet, page script, and bundled htmx |
+
+`GET /admin/documents` and `GET /api/upload` both call `load_documents()` in `rag_backend/upload.py`. One returns HTML and the other returns JSON.
+
+When a list request fails for any reason, including a proxy error or a stopped server, the page shows its own message with Retry. It never displays the response text.
+
+Colors, type sizes, and spacing are CSS variables at the top of `rag_backend/static/admin.css`. `htmx.min.js` is version 2.0.11 from the `htmx.org` npm package (0BSD license), so the page needs no CDN.
+
+The page and the API have no login. Compose publishes the backend on `127.0.0.1` only, and `uvicorn` uses the same address by default. Do not expose the service to a network until it has authentication.
+
+The remaining phases are in [ROADMAP.md](../ROADMAP.md).
+
 ## Tests
 
 ```bash
@@ -59,6 +79,18 @@ pytest
 Most tests mock database, S3, and OpenAI access. They do not prove a live S3 or OpenAI path.
 
 When `DATABASE_URL` is set, three test files connect to that database. The pgvector tests cover chunk replacement, rollback, the advisory lock, the time limit, and distance ordering. Tests that insert a document delete it afterward, and the `uploadedAt` test sets the timezone only for its own connections. When the database or pgvector is unavailable, these checks are skipped locally. In CI, the pgvector tests fail instead.
+
+### Browser tests
+
+```bash
+cd backend
+playwright install --only-shell chromium
+pytest browser_tests
+```
+
+These tests open `/admin` in headless Chromium against a local server with a mocked document list, so they need no database. They check that a plain 502, a refused connection, and an application error each show the page's own message, and that Retry restores the list and keyboard focus. The install command downloads the browser once per Playwright version.
+
+Plain `pytest` does not run them. They are a separate command because Playwright's synchronous API can conflict with the async code in the other tests. CI runs both.
 
 ## Mapping to current TypeScript routes
 
@@ -92,6 +124,6 @@ Search, chat, retrieval, embedding, and answer generation write the same JSON ti
 
 As in TypeScript, disconnecting during retrieval returns HTTP 499 and prevents the model call, but embedding and database work already running can finish.
 
-The service exposes only the routes in the table. FastAPI's generated documentation pages are turned off because the TypeScript API has none.
+The service exposes only the routes in the table and the admin page below. FastAPI's generated documentation pages are turned off because the TypeScript API has none.
 
 The Python service does not run Prisma migrations. Apply them with the existing `npx prisma migrate deploy` flow. Do not change the schema from this folder.
