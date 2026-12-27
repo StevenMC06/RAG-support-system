@@ -41,6 +41,65 @@ vectors attached, this is a **document chunking pipeline, not a
 retrievable RAG index**. Full detail and the concrete next step are in
 [status.md](../status.md).
 
+## Python backend
+
+The Python service in `backend/` runs beside the Next.js app and is optional.
+It serves the same API routes and uses the same database, bucket, and models.
+See [backend/README.md](../../backend/README.md).
+
+```mermaid
+flowchart LR
+    Client[API client] --> Next[Next.js API routes]
+    Client -. optional python profile .-> Python[FastAPI backend]
+    Next --> DB[(PostgreSQL with pgvector)]
+    Python --> DB
+    Next --> S3[(Amazon S3)]
+    Python --> S3
+    Next --> OpenAI[OpenAI embeddings and chat]
+    Python --> OpenAI
+    Python --> Parser[Node pdf-parse process]
+    Python --> Vocabulary[Bundled cl100k_base vocabulary]
+    Next --> Logs[JSON timing events on stdout]
+    Python --> Logs
+```
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant P as FastAPI chat route
+    participant O as OpenAI
+    C->>P: POST /api/chat (text/event-stream)
+    P->>O: Start streamed answer
+    loop Until the answer ends or the client disconnects
+        O-->>P: Next chunk
+        P-->>C: delta event
+    end
+    P->>O: Close stream
+```
+
+```mermaid
+sequenceDiagram
+    participant P as FastAPI extract route
+    participant D as PostgreSQL
+    participant O as OpenAI
+    P->>D: Begin and try advisory lock
+    alt Lock is busy
+        P->>D: Roll back (409)
+    else Lock acquired
+        P->>O: Embed batches, retries share the time left
+        alt Embedding fails
+            P->>D: Roll back (502)
+        else Embeddings returned
+            P->>D: Replace chunks, write vectors, mark processed
+            alt Write fails or five minutes pass
+                P->>D: Roll back (500)
+            else In time
+                P->>D: Commit (200)
+            end
+        end
+    end
+```
+
 ## Why this order
 
 Ingestion is built and verified end-to-end before retrieval/chat, per

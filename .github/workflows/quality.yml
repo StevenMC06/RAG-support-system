@@ -23,3 +23,43 @@ jobs:
         env:
           # S3 is initialized when route modules load; no AWS calls run at build time.
           AWS_REGION: us-east-1
+
+  python:
+    name: Python backend tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: rag_user
+          POSTGRES_PASSWORD: rag_password
+          POSTGRES_DB: rag_support
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rag_user -d rag_support"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+        working-directory: .
+      - run: npx prisma migrate deploy
+        working-directory: .
+        env:
+          DATABASE_URL: postgresql://rag_user:rag_password@localhost:5432/rag_support
+      - run: pip install -r requirements-dev.txt
+      - run: pytest
+        env:
+          DATABASE_URL: postgresql://rag_user:rag_password@localhost:5432/rag_support
