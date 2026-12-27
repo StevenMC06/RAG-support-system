@@ -63,3 +63,5 @@ jobs:
       - run: pytest
         env:
           DATABASE_URL: postgresql://rag_user:rag_password@localhost:5432/rag_support
+      - run: playwright install --with-deps --only-shell chromium
+      - run: pytest browser_tests

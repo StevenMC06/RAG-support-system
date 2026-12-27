@@ -14,16 +14,20 @@ from rag_backend.multipart import InvalidMultipart, document_filename_from_multi
 logger = logging.getLogger(__name__)
 
 MAX_FILE_SIZE = 10 * 1024 * 1024
+DOCUMENT_LIST_LIMIT = 100
 
 
 def _error(message: str, status: int) -> JSONResponse:
     return JSONResponse({"success": False, "error": message}, status_code=status)
 
 
+def load_documents() -> list[dict[str, Any]]:
+    return [serialize_document(row) for row in db.list_documents(DOCUMENT_LIST_LIMIT)]
+
+
 def get_upload() -> JSONResponse:
     try:
-        documents = [serialize_document(row) for row in db.list_documents(100)]
-        return JSONResponse({"success": True, "documents": documents})
+        return JSONResponse({"success": True, "documents": load_documents()})
     except Exception:
         logger.exception("Document list failed")
         return _error("Unable to list documents", 500)

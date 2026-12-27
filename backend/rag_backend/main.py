@@ -1,9 +1,11 @@
 import logging
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
-from rag_backend import db
+from rag_backend import admin, db
 from rag_backend.chat import post_chat
 from rag_backend.extract import post_extract
 from rag_backend.search import post_search
@@ -16,6 +18,12 @@ app = FastAPI(
     docs_url=None,
     redoc_url=None,
     openapi_url=None,
+)
+app.include_router(admin.router)
+app.mount(
+    "/admin/static",
+    StaticFiles(directory=Path(__file__).resolve().parent / "static"),
+    name="admin_static",
 )
 
 

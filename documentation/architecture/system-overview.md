@@ -61,6 +61,33 @@ flowchart LR
     Python --> Vocabulary[Bundled cl100k_base vocabulary]
     Next --> Logs[JSON timing events on stdout]
     Python --> Logs
+    Admin[Admin browser on localhost] --> AdminPage[FastAPI admin page]
+    AdminPage --> Python
+```
+
+The admin page is part of the FastAPI service. It reads documents through the
+same function as the JSON API.
+
+```mermaid
+sequenceDiagram
+    participant B as Admin browser
+    participant A as FastAPI admin routes
+    participant L as load_documents
+    participant D as PostgreSQL
+    B->>A: GET /admin
+    A-->>B: Page showing "Loading documents"
+    B->>A: GET /admin/documents
+    A->>L: Load the newest 100
+    L->>D: Select documents
+    alt Query succeeds
+        D-->>L: Rows
+        L-->>A: Documents
+        A-->>B: HTML table or empty message
+    else Query fails
+        L-->>A: Error
+        A-->>B: HTTP 500
+    end
+    Note over B: Any failed request shows the page's own error message and Retry
 ```
 
 ```mermaid

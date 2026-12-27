@@ -13,6 +13,8 @@ const eslintConfig = defineConfig([
     "build/**",
     "coverage/**",
     "next-env.d.ts",
+    "backend/.venv/**",
+    "backend/rag_backend/static/htmx.min.js",
   ]),
 ]);
 

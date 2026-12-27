@@ -1,0 +1,38 @@
+<div hx-swap-oob="innerHTML:#documents-status">
+  {%- if documents|length >= limit -%}
+  Showing the newest {{ limit }} documents
+  {%- elif documents -%}
+  {{ documents|length }} document{{ "" if documents|length == 1 else "s" }}, newest first
+  {%- else -%}
+  <span class="visually-hidden">No documents yet</span>
+  {%- endif -%}
+</div>
+{% if documents %}
+<table class="table" role="table" aria-labelledby="documents-heading">
+  <thead role="rowgroup">
+    <tr role="row">
+      <th role="columnheader" scope="col">ID</th>
+      <th role="columnheader" scope="col">Filename</th>
+      <th role="columnheader" scope="col">Status</th>
+      <th role="columnheader" scope="col" class="numeric">Size</th>
+      <th role="columnheader" scope="col">Uploaded (UTC)</th>
+    </tr>
+  </thead>
+  <tbody role="rowgroup">
+    {% for document in documents %}
+    <tr role="row">
+      <td role="cell" class="cell-id muted">{{ document.id }}</td>
+      <td role="cell" class="cell-name">{{ document.filename }}</td>
+      <td role="cell"><span class="status status-{{ document.tone }}">{{ document.status }}</span></td>
+      <td role="cell" class="numeric">{{ document.size }}</td>
+      <td role="cell" class="cell-time muted"><time datetime="{{ document.uploaded_at }}">{{ document.uploaded_label }}</time></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<div class="message">
+  <p class="message-title">No documents yet.</p>
+  <p>PDFs uploaded through the app or <code>POST /api/upload</code> appear here.</p>
+</div>
+{% endif %}

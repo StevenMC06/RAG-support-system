@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <meta name="htmx-config" content='{"allowEval":false,"includeIndicatorStyles":false,"timeout":15000}'>
+    <title>{% block title %}Admin{% endblock %} · RAG Support System</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/admin/static/admin.css">
+    <script src="/admin/static/htmx.min.js" defer></script>
+    <script src="/admin/static/admin.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <span class="topbar-name">RAG Support System</span>
+        <span class="topbar-label">Admin</span>
+      </div>
+    </header>
+    <main class="page">
+      {% block content %}{% endblock %}
+    </main>
+  </body>
+</html>

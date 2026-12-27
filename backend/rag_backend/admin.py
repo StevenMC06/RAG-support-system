@@ -1,0 +1,62 @@
+import logging
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Request
+from fastapi.responses import HTMLResponse
+from fastapi.templating import Jinja2Templates
+
+from rag_backend.upload import DOCUMENT_LIST_LIMIT, load_documents
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/admin")
+templates = Jinja2Templates(directory=Path(__file__).resolve().parent / "templates")
+
+STATUS_TONES = {"processed": "success", "uploaded": "pending"}
+
+
+def format_file_size(size: int) -> str:
+    if size < 1024:
+        return f"{size} B"
+    kilobytes = size / 1024
+    if round(kilobytes, 1) < 1024:
+        return f"{kilobytes:.1f} KB"
+    return f"{kilobytes / 1024:.1f} MB"
+
+
+def _document_view(document: dict[str, Any]) -> dict[str, Any]:
+    uploaded_at = datetime.fromisoformat(document["uploadedAt"])
+    return {
+        "id": document["id"],
+        "filename": document["filename"],
+        "status": document["status"],
+        "tone": STATUS_TONES.get(document["status"], "neutral"),
+        "size": format_file_size(document["fileSize"]),
+        "uploaded_at": document["uploadedAt"],
+        "uploaded_label": f"{uploaded_at:%Y-%m-%d %H:%M}",
+    }
+
+
+@router.get("")
+def admin_page(request: Request) -> HTMLResponse:
+    return templates.TemplateResponse(request, "admin/index.html")
+
+
+@router.get("/documents")
+def documents_fragment(request: Request) -> HTMLResponse:
+    headers = {"Cache-Control": "no-store"}
+    try:
+        documents = [_document_view(document) for document in load_documents()]
+    except Exception:
+        logger.exception("Admin document list failed")
+        return templates.TemplateResponse(
+            request, "admin/_error.html", status_code=500, headers=headers
+        )
+    return templates.TemplateResponse(
+        request,
+        "admin/_documents.html",
+        {"documents": documents, "limit": DOCUMENT_LIST_LIMIT},
+        headers=headers,
+    )
