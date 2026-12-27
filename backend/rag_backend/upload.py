@@ -10,11 +10,19 @@ from starlette.datastructures import UploadFile
 from rag_backend import db, s3
 from rag_backend.filenames import sanitize_stored_filename
 from rag_backend.multipart import InvalidMultipart, document_filename_from_multipart
+from rag_backend.origin import is_same_origin
 
 logger = logging.getLogger(__name__)
 
 MAX_FILE_SIZE = 10 * 1024 * 1024
 DOCUMENT_LIST_LIMIT = 100
+
+
+class UploadError(Exception):
+    def __init__(self, message: str, status: int) -> None:
+        super().__init__(message)
+        self.message = message
+        self.status = status
 
 
 def _error(message: str, status: int) -> JSONResponse:
@@ -52,9 +60,9 @@ def _is_form_content_type(request: Request) -> bool:
     return media_type in {"multipart/form-data", "application/x-www-form-urlencoded"}
 
 
-async def post_upload(request: Request) -> JSONResponse:
+async def receive_upload(request: Request) -> dict[str, Any]:
     if not _is_form_content_type(request):
-        return _error("Invalid request body", 400)
+        raise UploadError("Invalid request body", 400)
 
     raw_filename = None
     media_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
@@ -65,23 +73,23 @@ async def post_upload(request: Request) -> JSONResponse:
                 request.headers.get("content-type", ""),
             )
         except InvalidMultipart:
-            return _error("Invalid request body", 400)
+            raise UploadError("Invalid request body", 400)
 
     try:
         form = await request.form()
     except Exception:
-        return _error("Invalid request body", 400)
+        raise UploadError("Invalid request body", 400)
 
     uploaded = next(iter(form.getlist("document")), None)
     if not isinstance(uploaded, UploadFile):
-        return _error("No valid file uploaded", 400)
+        raise UploadError("No valid file uploaded", 400)
 
     if uploaded.content_type != "application/pdf":
-        return _error("Only PDF files are allowed", 400)
+        raise UploadError("Only PDF files are allowed", 400)
 
     body = await uploaded.read()
     if len(body) > MAX_FILE_SIZE:
-        return _error("Exceeds max size", 400)
+        raise UploadError("Exceeds max size", 400)
 
     try:
         s3_key, document = await run_in_threadpool(
@@ -90,10 +98,20 @@ async def post_upload(request: Request) -> JSONResponse:
             uploaded.content_type,
             raw_filename if raw_filename is not None else (uploaded.filename or ""),
         )
-        return JSONResponse({"success": True, "document": serialize_document(document)})
-    except Exception:
+        return serialize_document(document)
+    except Exception as error:
         logger.exception("Upload failed")
-        return _error("Unable to store the uploaded file", 500)
+        raise UploadError("Unable to store the uploaded file", 500) from error
+
+
+async def post_upload(request: Request) -> JSONResponse:
+    if "origin" in request.headers and not is_same_origin(request):
+        return _error("Cross-site uploads are not allowed", 403)
+    try:
+        document = await receive_upload(request)
+    except UploadError as error:
+        return _error(error.message, error.status)
+    return JSONResponse({"success": True, "document": document})
 
 
 def _store_upload(body: bytes, content_type: str, filename: str):

@@ -6,6 +6,7 @@
   data-region="documents"
   hx-target="#documents"
   hx-disabled-elt="#documents-section-refresh, #documents .button"
+  hx-sync="this:queue last"
 >
   <div class="section-header">
     <div>
@@ -14,7 +15,26 @@
     </div>
     <button class="button" id="documents-section-refresh" type="button" hx-get="/admin/documents">Refresh</button>
   </div>
-  <div class="panel" id="documents" aria-busy="true" hx-get="/admin/documents" hx-trigger="load">
+  <form
+    class="upload"
+    id="upload-form"
+    aria-label="Upload a PDF"
+    data-max-bytes="{{ max_file_size }}"
+    hx-post="/admin/documents"
+    hx-encoding="multipart/form-data"
+    hx-target="#upload-result"
+    hx-disabled-elt="#upload-file, #upload-submit"
+    hx-sync="this:drop"
+    hx-request='{"timeout":120000}'
+  >
+    <div class="upload-row">
+      <input class="upload-file" id="upload-file" name="document" type="file" accept="application/pdf" aria-label="PDF file" aria-describedby="upload-hint upload-result">
+      <button class="button" id="upload-submit" type="submit">Upload</button>
+    </div>
+    <p class="upload-hint" id="upload-hint">PDF, up to {{ max_file_size // 1048576 }} MB</p>
+    <p class="upload-result" id="upload-result" aria-live="polite"></p>
+  </form>
+  <div class="panel" id="documents" aria-busy="true" hx-get="/admin/documents" hx-trigger="load, documents-changed from:body">
     <div class="skeleton" aria-hidden="true"><span></span><span></span><span></span></div>
     <noscript><div class="message"><p>This page needs JavaScript.</p></div></noscript>
   </div>

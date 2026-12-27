@@ -1,6 +1,7 @@
 from io import BytesIO
 from unittest.mock import patch
 
+import pytest
 from fastapi.testclient import TestClient
 
 
@@ -352,3 +353,43 @@ def test_uses_the_first_of_two_document_parts(client: TestClient) -> None:
     upload_pdf.assert_called_once_with(b"first", "application/pdf")
     assert create_document.call_args.kwargs["filename"] == "first.pdf"
     assert create_document.call_args.kwargs["file_size"] == 5
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Origin": "null"},
+        {"Origin": "https://evil.example"},
+        {"Origin": "http://127.0.0.1:3000", "Host": "127.0.0.1:8000"},
+        {"Origin": "http://evil.example:8000", "Host": "evil.example:8000"},
+    ],
+)
+def test_refuses_cross_site_browser_uploads(
+    client: TestClient, headers: dict[str, str]
+) -> None:
+    with patch("rag_backend.upload.receive_upload") as receive_upload:
+        response = client.post("/api/upload", files=_pdf(), headers=headers)
+    assert response.status_code == 403
+    assert response.json() == {
+        "success": False,
+        "error": "Cross-site uploads are not allowed",
+    }
+    receive_upload.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Host": "backend:8000"},
+        {"Origin": "http://127.0.0.1:8000", "Host": "127.0.0.1:8000"},
+    ],
+    ids=["no-origin", "same-origin"],
+)
+def test_accepts_clients_without_an_origin_and_same_origin_pages(
+    client: TestClient, headers: dict[str, str]
+) -> None:
+    with patch("rag_backend.upload.s3.upload_pdf", return_value="key.pdf"), patch(
+        "rag_backend.upload.db.create_document", return_value={"id": 1}
+    ):
+        response = client.post("/api/upload", files=_pdf(), headers=headers)
+    assert response.status_code == 200
