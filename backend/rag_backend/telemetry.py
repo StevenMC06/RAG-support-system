@@ -191,10 +191,11 @@ async def time_request(
     name: str,
     request: Request,
     handler: Callable[[bytes, TraceContext], Response],
+    refusal: Response | None = None,
 ) -> Response:
     span = start_operation(None, {"kind": "request", "name": name})
     try:
-        response = await run_in_threadpool(handler, await request.body(), span.context)
+        response = refusal or await run_in_threadpool(handler, await request.body(), span.context)
     except Exception as error:
         span.finish("failure", error=error)
         raise

@@ -5,7 +5,7 @@
   aria-labelledby="documents-heading"
   data-region="documents"
   hx-target="#documents"
-  hx-disabled-elt="#documents-section-refresh, #documents .button"
+  hx-disabled-elt="#documents-section-refresh, #documents .message .button"
   hx-sync="this:queue last"
 >
   <div class="section-header">
@@ -33,6 +33,24 @@
     </div>
     <p class="upload-hint" id="upload-hint">PDF, up to {{ max_file_size // 1048576 }} MB</p>
     <p class="upload-result" id="upload-result" aria-live="polite"></p>
+  </form>
+  <form
+    class="extract"
+    id="extract-form"
+    method="post"
+    aria-label="Text extraction"
+    aria-live="polite"
+    hx-post=""
+    hx-target="#extract-result"
+    hx-disabled-elt="unset"
+    hx-sync="this:drop"
+    hx-request='{"timeout":420000}'
+  >
+    <div class="extract-panel" id="extract-panel" hidden>
+      <p class="extract-name" id="extract-name"></p>
+      <p id="extract-result"></p>
+      <progress class="extract-progress" aria-hidden="true"></progress>
+    </div>
   </form>
   <div class="panel" id="documents" aria-busy="true" hx-get="/admin/documents" hx-trigger="load, documents-changed from:body">
     <div class="skeleton" aria-hidden="true"><span></span><span></span><span></span></div>

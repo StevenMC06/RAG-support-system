@@ -9,16 +9,16 @@ The project is changing from a user-facing chat app into a system that LLMs call
 - LLM access: MCP and plain HTTP, built on one shared tool definition.
 - LLM permissions: search and list only.
 - Next.js stays operational throughout and is marked for later removal.
-- Existing API behavior does not change, except that the Python `POST /api/upload` refuses cross-site browser requests.
+- Existing API behavior does not change, except that the Python `POST /api/upload`, `/api/extract`, `/api/search`, and `/api/chat` refuse cross-site browser requests.
 - The backend is reachable only from localhost until real authentication exists. `HX-Request` is not proof of identity.
 
 ## Phases
 
 | # | Feature | Done when | Status |
 |---|---|---|---|
-| 1 | Admin layout and document list | Responsive; real data; loading, empty, and error states | In review |
-| 2 | PDF upload | Validation, loading, errors, list refresh, cross-site request protection | In review |
-| 3 | Extraction | Progress, duplicate prevention, status update, retry | Not started |
+| 1 | Admin layout and document list | Responsive; real data; loading, empty, and error states | Done |
+| 2 | PDF upload | Validation, loading, errors, list refresh, cross-site request protection | Done |
+| 3 | Extraction | Progress, duplicate prevention, status update, retry | In review |
 | 4 | Semantic search | Ranked passages, references, distances, empty results | Not started |
 | 5 | Answers | Streaming, citations, Stop, interrupted answers | Not started |
 | 6 | Shared LLM tools | Read-only, validated input, safe output | Not started |

@@ -51,16 +51,17 @@ Inside Compose the backend uses hostname `postgres` and port `5432`.
 
 ## Admin page
 
-With the service running, open <http://127.0.0.1:8000/admin>. The page lists the newest 100 documents and uploads PDFs.
+With the service running, open <http://127.0.0.1:8000/admin>. The page lists the newest 100 documents, uploads PDFs, and starts text extraction.
 
 | Route | Returns |
 | --- | --- |
 | `GET /admin` | The page, which then requests the list |
 | `GET /admin/documents` | The list as an HTML fragment, or HTTP 500 with an error fragment |
 | `POST /admin/documents` | The upload result as an HTML fragment: 200, 400 for a refused file, 403 for a cross-site request, or 500 when storage fails |
+| `POST /admin/documents/{id}/extract` | The extraction result as an HTML fragment: 200, 403 for a cross-site request, or the same error status as `POST /api/extract` |
 | `GET /admin/static/...` | Stylesheet, page script, and bundled htmx |
 
-`GET /admin/documents` and `GET /api/upload` both call `load_documents()` in `rag_backend/upload.py`. One returns HTML and the other returns JSON. `POST /admin/documents` and `POST /api/upload` share `receive_upload()` in the same way.
+`GET /admin/documents` and `GET /api/upload` both call `load_documents()` in `rag_backend/upload.py`. One returns HTML and the other returns JSON. `POST /admin/documents` and `POST /api/upload` share `receive_upload()` in the same way, and `POST /admin/documents/{id}/extract` and `POST /api/extract` share `extract_document()`.
 
 ### Upload
 
@@ -70,8 +71,19 @@ A successful upload sends `HX-Trigger: documents-changed`, which reloads the lis
 
 The page shows a server message only when the response has the `X-Admin-Fragment` header. After any other failure, or after 120 seconds, the PDF may already be stored, so the page asks the user to refresh the list before trying again.
 
-`POST /admin/documents` requires a `Host` of `localhost`, `127.0.0.1`, or `[::1]`, and an `Origin` that matches the request's scheme and host. Other requests get HTTP 403 before the body is read. `POST /api/upload` applies the same check only when the request has an `Origin` header, which browsers send on every POST. `curl` and other clients that send no `Origin` keep working. This check is not in the TypeScript route.
+`POST /admin/documents` requires a `Host` of `localhost`, `127.0.0.1`, or `[::1]`, and an `Origin` that matches the request's scheme and host. Other requests get HTTP 403 before the body is read. `POST /api/upload` applies the same check only when the request has an `Origin` header, which browsers send on every POST. `POST /api/extract`, `/api/search`, and `/api/chat` do the same, because a page on another site could otherwise start OpenAI work without being able to read the answer. They keep their own JSON error shape, and refused search and chat requests still get an `X-Request-ID` and a timing event. `curl` and other clients that send no `Origin` keep working. This check is not in the TypeScript routes.
 
+### Extraction
+
+Each document has an Extract button, or Extract again once it is processed. Extracting again replaces the stored chunks.
+
+The page runs one extraction at a time. While it runs, a panel shows the filename and a moving bar, and every Extract button is disabled. The bar shows activity, not a percentage. One form above the list sends the request, so refreshing the list does not lose the result. A successful extraction sends `documents-changed`, which reloads the list with the new status.
+
+A second tab or an API client can request the same document. The advisory lock in `replace_document_chunks()` refuses the second one with HTTP 409. The lock is taken after the PDF is downloaded and read, so those steps can repeat, but embeddings and chunks cannot be written twice at once.
+
+The page waits up to 7 minutes: 5 for the database transaction, 1 for reading the PDF, and 1 for the download. After a timeout, a lost connection, or a response without `X-Admin-Fragment`, the extraction may still be running or may have finished, so the page asks the user to refresh the list before trying again. Reloading the page hides the progress panel but does not stop the extraction.
+
+`POST /admin/documents/{id}/extract` requires a local `Host` and a matching `Origin`, as admin uploads do.
 
 When a list request fails for any reason, including a proxy error or a stopped server, the page shows its own message with Retry. It never displays the response text.
 
@@ -90,7 +102,7 @@ pytest
 
 Most tests mock database, S3, and OpenAI access. They do not prove a live S3 or OpenAI path.
 
-When `DATABASE_URL` is set, three test files connect to that database. The pgvector tests cover chunk replacement, rollback, the advisory lock, the time limit, and distance ordering. Tests that insert a document delete it afterward, and the `uploadedAt` test sets the timezone only for its own connections. When the database or pgvector is unavailable, these checks are skipped locally. In CI, the pgvector tests fail instead.
+When `DATABASE_URL` is set, three test files connect to that database. The pgvector tests cover chunk replacement, rollback, the advisory lock (also through the admin route), the time limit, and distance ordering. Tests that insert a document delete it afterward, and the `uploadedAt` test sets the timezone only for its own connections. When the database or pgvector is unavailable, these checks are skipped locally. In CI, the pgvector tests fail instead.
 
 ### Browser tests
 
@@ -100,7 +112,7 @@ playwright install --only-shell chromium
 pytest browser_tests
 ```
 
-These tests open `/admin` in headless Chromium against a local server with mocked storage, so they need no database or S3. For the list, they check that a plain 502, a refused connection, and an application error each show the page's own message, and that Retry restores the list and keyboard focus. For uploads, they check validation, progress, failures and retry, the time limit, the list refresh, and that a form on another site stores nothing. The install command downloads the browser once per Playwright version.
+These tests open `/admin` in headless Chromium against a local server with mocked storage, so they need no database or S3. For the list, they check that a plain 502, a refused connection, and an application error each show the page's own message, and that Retry restores the list and keyboard focus. For uploads, they check validation, progress, failures and retry, the time limit, the list refresh, and that a form on another site stores nothing. For extraction, they check progress across a list refresh, duplicate submits, failures and retry, the time limit, the status update, and that a form on another site starts nothing, also through the JSON extract, search, and chat routes. The install command downloads the browser once per Playwright version.
 
 Plain `pytest` does not run them. They are a separate command because Playwright's synchronous API can conflict with the async code in the other tests. CI runs both.
 

@@ -16,16 +16,30 @@
       <th role="columnheader" scope="col">Status</th>
       <th role="columnheader" scope="col" class="numeric">Size</th>
       <th role="columnheader" scope="col">Uploaded (UTC)</th>
+      <th role="columnheader" scope="col"><span class="visually-hidden">Extraction</span></th>
     </tr>
   </thead>
   <tbody role="rowgroup">
     {% for document in documents %}
     <tr role="row">
       <td role="cell" class="cell-id muted">{{ document.id }}</td>
-      <td role="cell" class="cell-name">{{ document.filename }}</td>
+      <td role="cell" class="cell-name" id="document-{{ document.id }}-name">{{ document.filename }}</td>
       <td role="cell"><span class="status status-{{ document.tone }}">{{ document.status }}</span></td>
       <td role="cell" class="numeric">{{ document.size }}</td>
       <td role="cell" class="cell-time muted"><time datetime="{{ document.uploaded_at }}">{{ document.uploaded_label }}</time></td>
+      <td role="cell" class="cell-action">
+        {%- set label = "Extract again" if document.status == "processed" else "Extract" -%}
+        <button
+          class="button"
+          id="document-{{ document.id }}-extract"
+          type="submit"
+          form="extract-form"
+          formaction="/admin/documents/{{ document.id }}/extract"
+          aria-describedby="document-{{ document.id }}-name"
+          data-filename="{{ document.filename }}"
+          data-label="{{ label }}"
+        >{{ label }}</button>
+      </td>
     </tr>
     {% endfor %}
   </tbody>

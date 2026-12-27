@@ -172,6 +172,37 @@ p {
   overflow-wrap: anywhere;
 }
 
+.extract {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.extract-panel {
+  margin-bottom: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+}
+
+.extract-name {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.extract-progress {
+  display: none;
+  width: 100%;
+  height: var(--space-2);
+  margin-top: var(--space-2);
+  accent-color: var(--accent);
+}
+
+.htmx-request .extract-progress {
+  display: block;
+}
+
 .panel {
   overflow: hidden;
   background: var(--surface);
@@ -278,6 +309,12 @@ p {
   overflow-wrap: anywhere;
 }
 
+.table .cell-action {
+  padding-block: var(--space-1);
+  text-align: right;
+  white-space: nowrap;
+}
+
 .muted {
   color: var(--text-muted);
 }
@@ -336,7 +373,7 @@ p {
   white-space: nowrap;
 }
 
-@media (max-width: 639px) {
+@media (max-width: 799px) {
   .topbar-inner {
     padding-inline: var(--space-4);
   }
@@ -392,6 +429,12 @@ p {
 
   .table .cell-time {
     grid-column: 3 / 5;
+  }
+
+  .table .cell-action {
+    grid-column: 1 / 5;
+    padding-block: var(--space-1) 0;
+    text-align: left;
   }
 
   .table .cell-time::after {
