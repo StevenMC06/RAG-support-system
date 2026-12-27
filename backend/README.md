@@ -51,15 +51,27 @@ Inside Compose the backend uses hostname `postgres` and port `5432`.
 
 ## Admin page
 
-With the service running, open <http://127.0.0.1:8000/admin>. The page lists the newest 100 documents and is read-only.
+With the service running, open <http://127.0.0.1:8000/admin>. The page lists the newest 100 documents and uploads PDFs.
 
 | Route | Returns |
 | --- | --- |
 | `GET /admin` | The page, which then requests the list |
 | `GET /admin/documents` | The list as an HTML fragment, or HTTP 500 with an error fragment |
+| `POST /admin/documents` | The upload result as an HTML fragment: 200, 400 for a refused file, 403 for a cross-site request, or 500 when storage fails |
 | `GET /admin/static/...` | Stylesheet, page script, and bundled htmx |
 
-`GET /admin/documents` and `GET /api/upload` both call `load_documents()` in `rag_backend/upload.py`. One returns HTML and the other returns JSON.
+`GET /admin/documents` and `GET /api/upload` both call `load_documents()` in `rag_backend/upload.py`. One returns HTML and the other returns JSON. `POST /admin/documents` and `POST /api/upload` share `receive_upload()` in the same way.
+
+### Upload
+
+The page checks that a file is chosen, that its type is `application/pdf`, and that it is at most 10 MB before sending it. The server applies its own checks again. Neither inspects the file content.
+
+A successful upload sends `HX-Trigger: documents-changed`, which reloads the list. List requests run one at a time, so an older response cannot replace a newer list.
+
+The page shows a server message only when the response has the `X-Admin-Fragment` header. After any other failure, or after 120 seconds, the PDF may already be stored, so the page asks the user to refresh the list before trying again.
+
+`POST /admin/documents` requires a `Host` of `localhost`, `127.0.0.1`, or `[::1]`, and an `Origin` that matches the request's scheme and host. Other requests get HTTP 403 before the body is read. `POST /api/upload` applies the same check only when the request has an `Origin` header, which browsers send on every POST. `curl` and other clients that send no `Origin` keep working. This check is not in the TypeScript route.
+
 
 When a list request fails for any reason, including a proxy error or a stopped server, the page shows its own message with Retry. It never displays the response text.
 
@@ -88,7 +100,7 @@ playwright install --only-shell chromium
 pytest browser_tests
 ```
 
-These tests open `/admin` in headless Chromium against a local server with a mocked document list, so they need no database. They check that a plain 502, a refused connection, and an application error each show the page's own message, and that Retry restores the list and keyboard focus. The install command downloads the browser once per Playwright version.
+These tests open `/admin` in headless Chromium against a local server with mocked storage, so they need no database or S3. For the list, they check that a plain 502, a refused connection, and an application error each show the page's own message, and that Retry restores the list and keyboard focus. For uploads, they check validation, progress, failures and retry, the time limit, the list refresh, and that a form on another site stores nothing. The install command downloads the browser once per Playwright version.
 
 Plain `pytest` does not run them. They are a separate command because Playwright's synchronous API can conflict with the async code in the other tests. CI runs both.
 

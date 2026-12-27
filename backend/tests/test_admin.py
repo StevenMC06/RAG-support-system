@@ -34,7 +34,7 @@ def test_page_loads_without_reading_documents(client: TestClient) -> None:
         response = client.get("/admin")
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
-    assert 'hx-get="/admin/documents" hx-trigger="load"' in response.text
+    assert 'hx-get="/admin/documents" hx-trigger="load, documents-changed from:body"' in response.text
     assert "Loading documents" in response.text
     list_documents.assert_not_called()
 

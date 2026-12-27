@@ -7,7 +7,14 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
-from rag_backend.upload import DOCUMENT_LIST_LIMIT, load_documents
+from rag_backend.origin import is_same_origin
+from rag_backend.upload import (
+    DOCUMENT_LIST_LIMIT,
+    MAX_FILE_SIZE,
+    UploadError,
+    load_documents,
+    receive_upload,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +48,9 @@ def _document_view(document: dict[str, Any]) -> dict[str, Any]:
 
 @router.get("")
 def admin_page(request: Request) -> HTMLResponse:
-    return templates.TemplateResponse(request, "admin/index.html")
+    return templates.TemplateResponse(
+        request, "admin/index.html", {"max_file_size": MAX_FILE_SIZE}
+    )
 
 
 @router.get("/documents")
@@ -59,4 +68,32 @@ def documents_fragment(request: Request) -> HTMLResponse:
         "admin/_documents.html",
         {"documents": documents, "limit": DOCUMENT_LIST_LIMIT},
         headers=headers,
+    )
+
+
+def _upload_result(
+    request: Request, message: str, status: int = 200, trigger: str | None = None
+) -> HTMLResponse:
+    headers = {"Cache-Control": "no-store", "X-Admin-Fragment": "upload-result"}
+    if trigger:
+        headers["HX-Trigger"] = trigger
+    return templates.TemplateResponse(
+        request,
+        "admin/_upload_result.html",
+        {"message": message, "failed": status >= 400},
+        status_code=status,
+        headers=headers,
+    )
+
+
+@router.post("/documents")
+async def upload_document(request: Request) -> HTMLResponse:
+    if not is_same_origin(request):
+        return _upload_result(request, "Upload from the admin page on this computer.", 403)
+    try:
+        document = await receive_upload(request)
+    except UploadError as error:
+        return _upload_result(request, f"{error.message}.", error.status)
+    return _upload_result(
+        request, f"Uploaded {document['filename']}", trigger="documents-changed"
     )

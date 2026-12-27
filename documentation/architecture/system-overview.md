@@ -51,6 +51,7 @@ See [backend/README.md](../../backend/README.md).
 flowchart LR
     Client[API client] --> Next[Next.js API routes]
     Client -. optional python profile .-> Python[FastAPI backend]
+    Site[Browser page on another site] -->|upload with foreign Origin| Refused
     Next --> DB[(PostgreSQL with pgvector)]
     Python --> DB
     Next --> S3[(Amazon S3)]
@@ -62,11 +63,16 @@ flowchart LR
     Next --> Logs[JSON timing events on stdout]
     Python --> Logs
     Admin[Admin browser on localhost] --> AdminPage[FastAPI admin page]
-    AdminPage --> Python
+    AdminPage -->|list documents| Python
+    AdminPage -->|upload PDF| Origin{Local host and same origin?}
+    Origin -->|yes| Python
+    Origin -->|no| Refused[HTTP 403]
 ```
 
-The admin page is part of the FastAPI service. It reads documents through the
-same function as the JSON API.
+The admin page is part of the FastAPI service. It reads and uploads documents
+through the same functions as the JSON API. Admin uploads must pass
+the origin check. `POST /api/upload` applies it when the request has an
+`Origin` header, so clients that are not browsers are unaffected.
 
 ```mermaid
 sequenceDiagram
@@ -88,6 +94,39 @@ sequenceDiagram
         A-->>B: HTTP 500
     end
     Note over B: Any failed request shows the page's own error message and Retry
+```
+
+```mermaid
+sequenceDiagram
+    participant B as Admin browser
+    participant A as FastAPI admin routes
+    participant U as receive_upload
+    participant S as Amazon S3
+    participant D as PostgreSQL
+    Note over B: Check file, type, and 10 MB limit
+    B->>A: POST /admin/documents
+    alt Host is not local or Origin does not match
+        A-->>B: HTTP 403, body not read
+    else Same origin
+        A->>U: Validate and store
+        alt File is refused
+            U-->>A: UploadError
+            A-->>B: HTTP 400 with message
+        else File is valid
+            U->>S: Store PDF
+            U->>D: Insert document
+            alt Storage fails
+                U-->>A: UploadError
+                A-->>B: HTTP 500 with safe message
+            else Stored
+                U-->>A: Document
+                A-->>B: HTTP 200 and documents-changed
+                B->>A: GET /admin/documents
+                A-->>B: Updated list
+            end
+        end
+    end
+    Note over B: A lost connection or timeout says the PDF may have been saved
 ```
 
 ```mermaid
