@@ -51,7 +51,7 @@ See [backend/README.md](../../backend/README.md).
 flowchart LR
     Client[API client] --> Next[Next.js API routes]
     Client -. optional python profile .-> Python[FastAPI backend]
-    Site[Browser page on another site] -->|upload with foreign Origin| Refused
+    Site[Browser page on another site] -->|upload, extract, search, or chat with foreign Origin| Refused
     Next --> DB[(PostgreSQL with pgvector)]
     Python --> DB
     Next --> S3[(Amazon S3)]
@@ -64,15 +64,17 @@ flowchart LR
     Python --> Logs
     Admin[Admin browser on localhost] --> AdminPage[FastAPI admin page]
     AdminPage -->|list documents| Python
-    AdminPage -->|upload PDF| Origin{Local host and same origin?}
+    AdminPage -->|upload PDF or extract text| Origin{Local host and same origin?}
     Origin -->|yes| Python
     Origin -->|no| Refused[HTTP 403]
 ```
 
 The admin page is part of the FastAPI service. It reads and uploads documents
-through the same functions as the JSON API. Admin uploads must pass
-the origin check. `POST /api/upload` applies it when the request has an
-`Origin` header, so clients that are not browsers are unaffected.
+and extracts their text through the same functions as the JSON API. Admin
+uploads and extractions must pass the origin check. The Python
+`POST /api/upload`, `/api/extract`, `/api/search`, and `/api/chat` routes apply
+it when the request has an `Origin` header, so clients that are not browsers
+are unaffected. The Next.js routes have no such check.
 
 ```mermaid
 sequenceDiagram
@@ -131,10 +133,44 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
+    participant B as Admin browser
+    participant A as FastAPI admin routes
+    participant E as extract_document
+    participant S as Amazon S3
+    participant D as PostgreSQL
+    Note over B: Show progress and disable every Extract button
+    B->>A: POST /admin/documents/{id}/extract
+    alt Host is not local or Origin does not match
+        A-->>B: HTTP 403, no work started
+    else Same origin
+        A->>E: Extract the document
+        E->>D: Find the document
+        E->>S: Download PDF
+        Note over E: Read text and split into chunks
+        E->>D: Embed and save under the advisory lock
+        alt Another extraction holds the lock
+            E-->>A: ExtractError
+            A-->>B: HTTP 409 with message
+        else A step fails
+            E-->>A: ExtractError
+            A-->>B: HTTP 404, 422, 500, or 502 with safe message
+        else Saved
+            E-->>A: Counts
+            A-->>B: HTTP 200 and documents-changed
+            B->>A: GET /admin/documents
+            A-->>B: List showing "processed"
+        end
+    end
+    Note over B: A lost connection or timeout says the extraction may still be running or finished
+```
+
+```mermaid
+sequenceDiagram
     participant C as Client
     participant P as FastAPI chat route
     participant O as OpenAI
     C->>P: POST /api/chat (text/event-stream)
+    Note over C,P: A foreign Origin gets HTTP 403 before the body is read
     P->>O: Start streamed answer
     loop Until the answer ends or the client disconnects
         O-->>P: Next chunk
@@ -145,7 +181,7 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
-    participant P as FastAPI extract route
+    participant P as extract_document
     participant D as PostgreSQL
     participant O as OpenAI
     P->>D: Begin and try advisory lock

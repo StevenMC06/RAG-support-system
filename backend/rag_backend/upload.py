@@ -10,7 +10,7 @@ from starlette.datastructures import UploadFile
 from rag_backend import db, s3
 from rag_backend.filenames import sanitize_stored_filename
 from rag_backend.multipart import InvalidMultipart, document_filename_from_multipart
-from rag_backend.origin import is_same_origin
+from rag_backend.origin import is_foreign_origin
 
 logger = logging.getLogger(__name__)
 
@@ -105,7 +105,7 @@ async def receive_upload(request: Request) -> dict[str, Any]:
 
 
 async def post_upload(request: Request) -> JSONResponse:
-    if "origin" in request.headers and not is_same_origin(request):
+    if is_foreign_origin(request):
         return _error("Cross-site uploads are not allowed", 403)
     try:
         document = await receive_upload(request)

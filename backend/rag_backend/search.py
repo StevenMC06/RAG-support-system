@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 
 from rag_backend.filenames import _js_trim
 from rag_backend.http_json import Utf8JSONResponse, js_length, parse_json_body
+from rag_backend.origin import CROSS_SITE_MESSAGE, is_foreign_origin
 from rag_backend.retrieval import retrieve_chunks
 from rag_backend.telemetry import TraceContext, time_request
 
@@ -43,4 +44,9 @@ def _search_sync(raw_body: bytes, trace: TraceContext) -> JSONResponse:
 
 
 async def post_search(request: Request) -> JSONResponse:
-    return await time_request("POST /api/search", request, _search_sync)
+    refusal = None
+    if is_foreign_origin(request):
+        refusal = Utf8JSONResponse(
+            {"success": False, "message": CROSS_SITE_MESSAGE}, status_code=403
+        )
+    return await time_request("POST /api/search", request, _search_sync, refusal)

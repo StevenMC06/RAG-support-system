@@ -1,11 +1,14 @@
 import math
 import os
 import time
+from unittest.mock import patch
 
 import psycopg
 import pytest
+from fastapi.testclient import TestClient
 
 from rag_backend import db
+from rag_backend.main import app
 
 
 def _axis(index: int, tilt: float = 0.0) -> list[float]:
@@ -139,6 +142,38 @@ def test_busy_lock_skips_embeddings(document_id: int) -> None:
         )
     assert saved == {"kind": "busy"}
     assert calls == []
+
+
+def test_admin_extraction_is_refused_while_locked_then_succeeds(document_id: int) -> None:
+    origin = "http://127.0.0.1:8000"
+    client = TestClient(app, base_url=origin)
+
+    def extract():
+        return client.post(
+            f"/admin/documents/{document_id}/extract", headers={"Origin": origin}
+        )
+
+    with patch("rag_backend.extract.s3.download_pdf", return_value=b"%PDF"), patch(
+        "rag_backend.extract.extract_pdf_text", return_value="Refunds take 30 days."
+    ), patch(
+        "rag_backend.extract.embeddings.create_embeddings_in_batches",
+        return_value=[_axis(0)],
+    ) as embed:
+        with db.connect() as holder:
+            holder.execute(
+                "SELECT pg_advisory_xact_lock(%s, %s)",
+                (db.EXTRACT_LOCK_NAMESPACE, document_id),
+            )
+            busy = extract()
+        assert busy.status_code == 409
+        assert "Document extraction already in progress." in busy.text
+        embed.assert_not_called()
+        assert _stored(document_id) == []
+        assert _status(document_id) == "uploaded"
+
+        assert extract().status_code == 200
+    assert _stored(document_id) == ["Refunds take 30 days."]
+    assert _status(document_id) == "processed"
 
 
 def test_blocked_final_update_stops_at_the_transaction_limit(

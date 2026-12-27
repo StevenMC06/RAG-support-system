@@ -7,6 +7,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
+from rag_backend.extract import ExtractError, extract_document
 from rag_backend.origin import is_same_origin
 from rag_backend.upload import (
     DOCUMENT_LIST_LIMIT,
@@ -71,15 +72,15 @@ def documents_fragment(request: Request) -> HTMLResponse:
     )
 
 
-def _upload_result(
+def _result(
     request: Request, message: str, status: int = 200, trigger: str | None = None
 ) -> HTMLResponse:
-    headers = {"Cache-Control": "no-store", "X-Admin-Fragment": "upload-result"}
+    headers = {"Cache-Control": "no-store", "X-Admin-Fragment": "result"}
     if trigger:
         headers["HX-Trigger"] = trigger
     return templates.TemplateResponse(
         request,
-        "admin/_upload_result.html",
+        "admin/_result.html",
         {"message": message, "failed": status >= 400},
         status_code=status,
         headers=headers,
@@ -89,11 +90,29 @@ def _upload_result(
 @router.post("/documents")
 async def upload_document(request: Request) -> HTMLResponse:
     if not is_same_origin(request):
-        return _upload_result(request, "Upload from the admin page on this computer.", 403)
+        return _result(request, "Upload from the admin page on this computer.", 403)
     try:
         document = await receive_upload(request)
     except UploadError as error:
-        return _upload_result(request, f"{error.message}.", error.status)
-    return _upload_result(
+        return _result(request, f"{error.message}.", error.status)
+    return _result(
         request, f"Uploaded {document['filename']}", trigger="documents-changed"
+    )
+
+
+@router.post("/documents/{document_id}/extract")
+def start_extraction(request: Request, document_id: int) -> HTMLResponse:
+    if not is_same_origin(request):
+        return _result(
+            request, "Start extraction from the admin page on this computer.", 403
+        )
+    try:
+        extracted = extract_document(document_id)
+    except ExtractError as error:
+        return _result(request, f"{error.message}.", error.status)
+    count = extracted["chunkCount"]
+    return _result(
+        request,
+        f"Extracted text into {count} chunk{'' if count == 1 else 's'}.",
+        trigger="documents-changed",
     )

@@ -16,6 +16,7 @@ from rag_backend.http_json import (
     parse_json_body,
 )
 from rag_backend.openai_client import openai_client
+from rag_backend.origin import CROSS_SITE_MESSAGE, is_foreign_origin
 from rag_backend.retrieval import retrieve_chunks
 from rag_backend.telemetry import (
     TraceContext,
@@ -232,6 +233,9 @@ async def _stream_chat(request: Request):
         response.headers["X-Request-ID"] = request_span.context.request_id
         return response
 
+    if is_foreign_origin(request):
+        return json_result(CROSS_SITE_MESSAGE, 403)
+
     try:
         raw = await request.body()
     except ClientDisconnect:
@@ -377,4 +381,7 @@ async def post_chat(request: Request):
     accept = ", ".join(request.headers.getlist("accept"))
     if _wants_stream(accept):
         return await _stream_chat(request)
-    return await time_request("POST /api/chat", request, _json_chat)
+    refusal = None
+    if is_foreign_origin(request):
+        refusal = _json({"success": False, "message": CROSS_SITE_MESSAGE}, 403)
+    return await time_request("POST /api/chat", request, _json_chat, refusal)

@@ -1,6 +1,6 @@
 function regionFor(element) {
   const section = element.closest("[data-region]");
-  if (!section || element.closest("#upload-form")) return null;
+  if (!section || element.closest("form")) return null;
   const name = section.dataset.region;
   return {
     body: document.getElementById(name),
@@ -51,17 +51,28 @@ document.addEventListener("htmx:afterRequest", (event) => {
   restoreFocus();
 });
 
+function showMessage(result, text, failed = false) {
+  const message = document.createElement("span");
+  message.textContent = text;
+  if (failed) message.className = "message-error";
+  result.replaceChildren(message);
+}
+
+function showOutcome(form, result, unknownOutcome) {
+  form.addEventListener("htmx:beforeSwap", (event) => {
+    const known = event.detail.xhr.getResponseHeader("X-Admin-Fragment") !== null;
+    event.detail.shouldSwap = known;
+    event.detail.isError = !known;
+  });
+  for (const name of ["htmx:responseError", "htmx:sendError", "htmx:timeout"]) {
+    form.addEventListener(name, () => showMessage(result, unknownOutcome, true));
+  }
+}
+
 const uploadForm = document.getElementById("upload-form");
 const uploadFile = document.getElementById("upload-file");
 const uploadSubmit = document.getElementById("upload-submit");
 const uploadResult = document.getElementById("upload-result");
-
-function showUploadMessage(text, failed = false) {
-  const message = document.createElement("span");
-  message.textContent = text;
-  if (failed) message.className = "message-error";
-  uploadResult.replaceChildren(message);
-}
 
 function uploadProblem(file) {
   if (!file) return "Choose a PDF to upload.";
@@ -78,29 +89,18 @@ uploadForm.addEventListener("htmx:beforeRequest", (event) => {
   const problem = uploadProblem(file);
   if (problem) {
     event.preventDefault();
-    showUploadMessage(problem, true);
+    showMessage(uploadResult, problem, true);
     uploadFile.focus();
     return;
   }
-  showUploadMessage(`Uploading ${file.name}`);
+  showMessage(uploadResult, `Uploading ${file.name}`);
 });
 
-uploadForm.addEventListener("htmx:beforeSwap", (event) => {
-  const known = event.detail.xhr.getResponseHeader("X-Admin-Fragment") !== null;
-  event.detail.shouldSwap = known;
-  event.detail.isError = !known;
-});
-
-function showUploadFailure() {
-  showUploadMessage(
-    "The upload did not finish, but the PDF may have been saved. Refresh the list before trying again.",
-    true,
-  );
-}
-
-uploadForm.addEventListener("htmx:responseError", showUploadFailure);
-uploadForm.addEventListener("htmx:sendError", showUploadFailure);
-uploadForm.addEventListener("htmx:timeout", showUploadFailure);
+showOutcome(
+  uploadForm,
+  uploadResult,
+  "The upload did not finish, but the PDF may have been saved. Refresh the list before trying again.",
+);
 
 uploadForm.addEventListener("htmx:afterRequest", (event) => {
   if (event.detail.successful && event.detail.xhr.status === 200) uploadForm.reset();
@@ -108,4 +108,43 @@ uploadForm.addEventListener("htmx:afterRequest", (event) => {
     uploadSubmit.disabled = false;
     uploadSubmit.focus();
   }
+});
+
+const extractForm = document.getElementById("extract-form");
+const extractResult = document.getElementById("extract-result");
+let extractingId = null;
+
+function updateExtractButtons() {
+  for (const button of document.querySelectorAll('#documents [form="extract-form"]')) {
+    button.disabled = extractingId !== null;
+    button.textContent = button.id === extractingId ? "Extracting" : button.dataset.label;
+  }
+}
+
+document.getElementById("documents").addEventListener("htmx:afterSwap", updateExtractButtons);
+
+extractForm.addEventListener("htmx:configRequest", (event) => {
+  event.detail.path = event.detail.triggeringEvent.submitter.getAttribute("formaction");
+});
+
+extractForm.addEventListener("htmx:beforeRequest", (event) => {
+  const button = event.detail.requestConfig.triggeringEvent.submitter;
+  extractingId = button.id;
+  document.getElementById("extract-panel").hidden = false;
+  document.getElementById("extract-name").textContent = button.dataset.filename;
+  showMessage(extractResult, "Extracting text. This can take several minutes.");
+  updateExtractButtons();
+});
+
+showOutcome(
+  extractForm,
+  extractResult,
+  "The result did not arrive. The extraction may still be running or may have finished. Refresh the list before trying again.",
+);
+
+extractForm.addEventListener("htmx:afterRequest", () => {
+  const button = document.getElementById(extractingId);
+  extractingId = null;
+  updateExtractButtons();
+  if (button && document.activeElement === document.body) button.focus({ preventScroll: true });
 });
