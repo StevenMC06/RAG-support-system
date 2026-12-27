@@ -191,11 +191,14 @@ def test_returns_409_when_extract_lock_is_busy(client: TestClient) -> None:
     embed.assert_not_called()
 
 
-def test_returns_502_when_embeddings_fail(client: TestClient) -> None:
+def test_returns_502_when_embeddings_fail(client: TestClient, caplog) -> None:
     get_document, download_pdf, extract_pdf_text = _extract_ready_patches()
     with get_document, download_pdf, extract_pdf_text, patch(
         "rag_backend.extract.db.replace_document_chunks",
-        return_value={"kind": "embeddings_failed"},
+        return_value={
+            "kind": "embeddings_failed",
+            "error": RuntimeError("provider rejected the key"),
+        },
     ):
         response = client.post("/api/extract", json={"documentId": 1})
     assert response.status_code == 502
@@ -203,6 +206,7 @@ def test_returns_502_when_embeddings_fail(client: TestClient) -> None:
         "success": False,
         "message": "Unable to create embeddings",
     }
+    assert "Embedding creation failed: provider rejected the key" in caplog.text
 
 
 def test_returns_500_when_saving_chunks_fails(client: TestClient) -> None:

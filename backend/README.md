@@ -56,7 +56,9 @@ cd backend
 pytest
 ```
 
-These tests mock database and S3 access. They do not prove a live Postgres, pgvector, or S3 path.
+Most tests mock database, S3, and OpenAI access. They do not prove a live S3 or OpenAI path.
+
+When `DATABASE_URL` is set, three test files connect to that database. The pgvector tests cover chunk replacement, rollback, the advisory lock, the time limit, and distance ordering. Tests that insert a document delete it afterward, and the `uploadedAt` test sets the timezone only for its own connections. When the database or pgvector is unavailable, these checks are skipped locally. In CI, the pgvector tests fail instead.
 
 ## Mapping to current TypeScript routes
 
@@ -69,15 +71,27 @@ These tests mock database and S3 access. They do not prove a live Postgres, pgve
 | `prisma.document.create` | `rag_backend.db.create_document` | Inserts into `"Document"` after the S3 upload. |
 | `prisma.document.findMany` / `findUnique` | `list_documents`, `get_document` | Read helpers against `"Document"`. |
 | `GET /api/upload` (`app/api/upload/route.ts`) | `GET /api/upload` | Newest first, capped at 100, `{ success: true, documents }`, and HTTP 500 `Unable to list documents` on failure. |
-| `prisma.documentChunk` reads | `list_chunks` | Read-only helper against `"DocumentChunk"`. Embeddings are not selected yet. |
 | `POST /api/extract` (`app/api/extract/route.ts`) | `POST /api/extract` | Same validation, 400/404/409/422/500/502 bodies, success body, embedding batches of 64, advisory lock, transactional replace, and `processed` status. |
 | `lib/chunkTest.ts` | `rag_backend.chunking.chunk_text` | Same tokenizer, cleaning, sentence split, and overlap rules. |
 | `lib/s3.ts` `downloadFromS3` | `rag_backend.s3.download_pdf` | Reads the stored object key from the configured bucket. |
+| `lib/telemetry.ts` | `rag_backend.telemetry` | Same event names, fields, error categories, and request ID linking. |
 | `lib/embeddings.ts` | `rag_backend.embeddings` | `text-embedding-3-small`, float encoding, batches of 64. |
 | `POST /api/search` (`app/api/search/route.ts`) | `POST /api/search` | Same question validation, trimmed question, 5-result limit, cosine-distance ordering, and `{ success, question, results }` body. |
 | `lib/retrieval.ts` `retrieveChunks` | `rag_backend.retrieval.retrieve_chunks` | Embeds the trimmed question, requires a finite 1536-dimension vector, and searches chunks with a non-null embedding. |
 | `POST /api/chat` (`app/api/chat/route.ts`) | `POST /api/chat` | Same question validation, retrieval, `gpt-4.1-mini` prompt, JSON fallback, SSE events, and `X-Request-ID` header. |
 
 PDF text is extracted with the same `pdf-parse` engine as the TypeScript route, including its default `-- n of m --` page markers. See [PORT_PLAN.md](PORT_PLAN.md).
+
+Streaming chat waits for the next model chunk and a client disconnect at the same time, so each chunk is forwarded when it arrives. Search and chat embedding calls use the OpenAI SDK default timeout, as in TypeScript. Extract embedding calls also use the SDK retries. All attempts for a batch share the time left in the extract transaction.
+
+Each statement in the extract transaction may run only for the time left in the five-minute limit. An expired transaction is rolled back and returns HTTP 500.
+
+The `cl100k_base` vocabulary is stored in `rag_backend/tiktoken_cache`, so startup needs no network access. `tiktoken` checks its hash when loading it. Setting `TIKTOKEN_CACHE_DIR` overrides this location.
+
+Search, chat, retrieval, embedding, and answer generation write the same JSON timing events to standard output as `lib/telemetry.ts`. The request event ID matches `X-Request-ID`. See [request timing](../documentation/operations/request-timing.md).
+
+As in TypeScript, disconnecting during retrieval returns HTTP 499 and prevents the model call, but embedding and database work already running can finish.
+
+The service exposes only the routes in the table. FastAPI's generated documentation pages are turned off because the TypeScript API has none.
 
 The Python service does not run Prisma migrations. Apply them with the existing `npx prisma migrate deploy` flow. Do not change the schema from this folder.

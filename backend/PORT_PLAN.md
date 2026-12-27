@@ -12,7 +12,7 @@ Schema stays on the Prisma migrations. The Python service must use the existing 
   - HTTP 503 `{ "ok": false }` when the extension is missing
   - HTTP 503 `{ "ok": false }` when the database check throws or times out after about 5 seconds
   - The response body does not include the database error
-- Read helpers for `"Document"` and `"DocumentChunk"` using the Prisma column names
+- Read helpers for `"Document"` using the Prisma column names
 - `POST /api/upload` with the TypeScript validation, sanitization, S3 key, and credential rules below
 - PDF text extraction, `cl100k_base` chunking, embeddings, the advisory lock, and the transactional replace that marks a document processed
 - `POST /api/search` and `retrieveChunks`
@@ -147,7 +147,7 @@ Streaming (only when `Accept` includes `text/event-stream` with omitted `q` or `
 - Treat missing `stop`, empty text, `finish_reason` other than `stop`, or a mid-stream throw as incomplete: emit `{ type: "error", message: "Answer interrupted. Please try again." }` and do not emit `done`
 - Validation and pre-stream failures stay JSON and include `X-Request-ID`
 - If the model fails to start, HTTP 500 JSON `{ success: false, message: "Chat failed" }`
-- Cancelled request: HTTP 499 `{ success: false, message: "Request cancelled" }` when the stream has not started; abort retrieval/generation; do not start the model if cancelled during retrieval
+- Cancelled request: HTTP 499 `{ success: false, message: "Request cancelled" }` when the stream has not started; abort generation; do not start the model if cancelled during retrieval. Retrieval work already running is not interrupted and can finish
 - Stop/cancel must not mark a partial answer complete
 
 ### 8. Document list (`GET /api/upload`) — ported

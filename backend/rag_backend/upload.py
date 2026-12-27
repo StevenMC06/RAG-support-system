@@ -68,7 +68,7 @@ async def post_upload(request: Request) -> JSONResponse:
     except Exception:
         return _error("Invalid request body", 400)
 
-    uploaded = form.get("document")
+    uploaded = next(iter(form.getlist("document")), None)
     if not isinstance(uploaded, UploadFile):
         return _error("No valid file uploaded", 400)
 

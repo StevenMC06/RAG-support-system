@@ -1,4 +1,4 @@
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from fastapi.testclient import TestClient
 
@@ -48,6 +48,17 @@ def test_accepts_one_or_two_leading_boms(client: TestClient) -> None:
     assert retrieve.call_count == 2
 
 
+def test_accepts_lone_surrogates_and_invalid_utf8(client: TestClient) -> None:
+    with patch("rag_backend.search.retrieve_chunks", return_value=[]) as retrieve:
+        surrogate = client.post("/api/search", content=b'{"question": "a\\ud800"}')
+        invalid = client.post("/api/search", content=b'{"question": "a\xff"}')
+    assert surrogate.status_code == 200
+    assert b'"question":"a\\ud800"' in surrogate.content
+    assert invalid.status_code == 200
+    assert invalid.json()["question"] == "a\ufffd"
+    assert [call.args[0] for call in retrieve.call_args_list] == ["a\ud800", "a\ufffd"]
+
+
 def test_returns_trimmed_question_and_results(client: TestClient) -> None:
     results = [
         {
@@ -69,7 +80,7 @@ def test_returns_trimmed_question_and_results(client: TestClient) -> None:
         "question": "What is the policy?",
         "results": results,
     }
-    retrieve.assert_called_once_with("What is the policy?", 5)
+    retrieve.assert_called_once_with("What is the policy?", 5, ANY)
     assert response.headers["x-request-id"]
 
 

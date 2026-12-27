@@ -131,7 +131,7 @@ def document_filename_from_multipart(raw: bytes, content_type: str) -> str | Non
         if not disposition:
             continue
         params = _parse_content_disposition(disposition)
-        if params.get("name") != "document":
+        if found_document or params.get("name") != "document":
             continue
         found_document = True
         if "filename*" in params:

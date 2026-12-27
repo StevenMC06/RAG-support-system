@@ -333,3 +333,22 @@ def test_returns_safe_error_when_storage_fails(client: TestClient) -> None:
     }
     assert "S3 unavailable" not in response.text
     create_document.assert_not_called()
+
+
+def test_uses_the_first_of_two_document_parts(client: TestClient) -> None:
+    with patch(
+        "rag_backend.upload.s3.upload_pdf", return_value="key.pdf"
+    ) as upload_pdf, patch(
+        "rag_backend.upload.db.create_document", side_effect=lambda **fields: fields
+    ) as create_document:
+        response = client.post(
+            "/api/upload",
+            files=[
+                ("document", ("first.pdf", b"first", "application/pdf")),
+                ("document", ("second.pdf", b"second file", "text/plain")),
+            ],
+        )
+    assert response.status_code == 200
+    upload_pdf.assert_called_once_with(b"first", "application/pdf")
+    assert create_document.call_args.kwargs["filename"] == "first.pdf"
+    assert create_document.call_args.kwargs["file_size"] == 5

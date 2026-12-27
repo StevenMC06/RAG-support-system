@@ -11,7 +11,12 @@ from rag_backend.upload import get_upload, post_upload
 
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="RAG support backend")
+app = FastAPI(
+    title="RAG support backend",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+)
 
 
 @app.get("/api/health")

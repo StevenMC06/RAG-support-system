@@ -1,4 +1,4 @@
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 import pytest
 
@@ -34,5 +34,5 @@ def test_clamps_the_search_limit() -> None:
         return_value=expected,
     ) as search_chunks:
         assert retrieve_chunks("Reset password", 99) == expected
-    create_embeddings.assert_called_once_with(["Reset password"], max_retries=None)
+    create_embeddings.assert_called_once_with(["Reset password"], ANY)
     search_chunks.assert_called_once_with(embedding, 10)

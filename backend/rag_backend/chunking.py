@@ -1,7 +1,12 @@
+import os
 import re
+from pathlib import Path
 
 import tiktoken
 
+os.environ.setdefault(
+    "TIKTOKEN_CACHE_DIR", str(Path(__file__).resolve().parent / "tiktoken_cache")
+)
 TOKENIZER = tiktoken.get_encoding("cl100k_base")
 
 

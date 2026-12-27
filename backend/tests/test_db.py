@@ -97,18 +97,3 @@ def test_create_document_inserts_uploaded_row() -> None:
     assert params[5].tzinfo is None
     conn.commit.assert_called_once()
     assert row["id"] == 9
-
-
-def test_list_chunks_reads_document_chunks_in_index_order() -> None:
-    conn, cursor = _connection_with_row(
-        {"id": 1, "documentId": 7, "chunkIndex": 0, "content": "Policy"}
-    )
-
-    with patch("rag_backend.db.connect", return_value=conn):
-        rows = db.list_chunks(7)
-
-    sql, params = cursor.execute.call_args[0]
-    assert 'FROM "DocumentChunk"' in sql
-    assert 'ORDER BY "chunkIndex" ASC' in sql
-    assert params == (7,)
-    assert rows[0]["content"] == "Policy"

@@ -1,6 +1,5 @@
 import os
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import psycopg
@@ -21,46 +20,9 @@ def _connect():
         pytest.skip(f"database is unavailable: {error}")
 
 
-def _database_name() -> str:
-    path = urlsplit(os.environ["DATABASE_URL"]).path.lstrip("/")
-    return path or "rag_support"
-
-
-def _read_database_timezone(conn) -> str | None:
-    with conn.cursor() as cur:
-        cur.execute(
-            '''
-            SELECT cfg
-            FROM pg_database d
-            LEFT JOIN pg_db_role_setting s
-              ON s.setdatabase = d.oid AND s.setrole = 0
-            LEFT JOIN LATERAL unnest(COALESCE(s.setconfig, ARRAY[]::text[])) AS cfg
-              ON cfg LIKE 'TimeZone=%%'
-            WHERE d.datname = current_database()
-            '''
-        )
-        row = cur.fetchone()
-    if not row or row[0] is None:
-        return None
-    return row[0].split("=", 1)[1]
-
-
-def _restore_database_timezone(database_name: str, original: str | None) -> None:
-    reset = _connect()
-    try:
-        reset.autocommit = True
-        with reset.cursor() as cur:
-            if original is None:
-                cur.execute(f"ALTER DATABASE {database_name} RESET timezone")
-            else:
-                cur.execute(
-                    f"ALTER DATABASE {database_name} SET timezone TO '{original}'"
-                )
-    finally:
-        reset.close()
-
-
-def test_create_document_stores_uploaded_at_in_utc_with_non_utc_session() -> None:
+def test_create_document_stores_uploaded_at_in_utc_with_non_utc_session(
+    monkeypatch,
+) -> None:
     conn = _connect()
     try:
         with conn.cursor() as cur:
@@ -76,18 +38,8 @@ def test_create_document_stores_uploaded_at_in_utc_with_non_utc_session() -> Non
     finally:
         conn.close()
 
-    database_name = _database_name()
-    setup = _connect()
-    try:
-        setup.autocommit = True
-        original_timezone = _read_database_timezone(setup)
-        with setup.cursor() as cur:
-            cur.execute(
-                f"ALTER DATABASE {database_name} SET timezone TO '{SESSION_TIMEZONE}'"
-            )
-    finally:
-        setup.close()
-
+    monkeypatch.setenv("PGTZ", SESSION_TIMEZONE)
+    document_id = None
     try:
         with db.connect() as check:
             with check.cursor() as cur:
@@ -103,6 +55,7 @@ def test_create_document_stores_uploaded_at_in_utc_with_non_utc_session() -> Non
             file_type="application/pdf",
             file_size=11,
         )
+        document_id = row["id"]
         utc_after = datetime.now(timezone.utc).replace(tzinfo=None)
 
         stored = row["uploadedAt"]
@@ -116,4 +69,8 @@ def test_create_document_stores_uploaded_at_in_utc_with_non_utc_session() -> Non
         )
         assert abs((stored - local_now).total_seconds()) > 60
     finally:
-        _restore_database_timezone(database_name, original_timezone)
+        if document_id is not None:
+            with db.connect() as cleanup:
+                cleanup.execute(
+                    'DELETE FROM "Document" WHERE id = %s', (document_id,)
+                )

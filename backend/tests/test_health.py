@@ -73,3 +73,8 @@ def test_returns_503_quickly_when_database_does_not_answer(
     assert response.json() == {"ok": False}
     assert elapsed < 8
     assert "timeout" not in response.text.lower()
+
+
+def test_api_docs_pages_are_not_served(client: TestClient) -> None:
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        assert client.get(path).status_code == 404

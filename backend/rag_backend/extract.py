@@ -1,4 +1,3 @@
-import json
 import logging
 import math
 from typing import Any
@@ -9,6 +8,7 @@ from starlette.concurrency import run_in_threadpool
 
 from rag_backend import db, embeddings, s3
 from rag_backend.chunking import chunk_text
+from rag_backend.http_json import parse_json_body
 from rag_backend.pdf import PdfRuntimeError, extract_pdf_text
 
 logger = logging.getLogger(__name__)
@@ -26,13 +26,9 @@ def _is_js_integer(value: Any) -> bool:
     return float(value).is_integer()
 
 
-def _reject_json_constant(value: str) -> None:
-    raise ValueError(value)
-
-
 def _extract_sync(raw_body: bytes) -> JSONResponse:
     try:
-        body = json.loads(raw_body.decode("utf-8-sig"), parse_constant=_reject_json_constant)
+        body = parse_json_body(raw_body)
     except Exception:
         return _error("Invalid request body", 400)
 
@@ -90,7 +86,7 @@ def _extract_sync(raw_body: bytes) -> JSONResponse:
     if saved["kind"] == "busy":
         return _error("Document extraction already in progress", 409)
     if saved["kind"] == "embeddings_failed":
-        logger.error("Embedding creation failed")
+        logger.error("Embedding creation failed: %s", saved.get("error"))
         return _error("Unable to create embeddings", 502)
     if saved["kind"] != "success":
         return _error("Unable to extract the document", 500)

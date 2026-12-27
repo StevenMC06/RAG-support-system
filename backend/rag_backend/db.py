@@ -27,10 +27,6 @@ DOCUMENT_COLUMNS = (
     'id, filename, "storagePath", "fileType", "fileSize", status, "uploadedAt"'
 )
 
-CHUNK_COLUMNS = (
-    'id, "documentId", "chunkIndex", content, "tokenCount", "createdAt"'
-)
-
 
 def database_url() -> str:
     url = os.environ.get("DATABASE_URL")
@@ -143,85 +139,89 @@ def replace_document_chunks(
     chunks: list[dict[str, Any]],
     embed_chunks,
 ) -> dict[str, Any]:
-    with connect() as conn:
-        conn.execute(
-            "SELECT set_config('statement_timeout', %s, true)",
-            (str(EXTRACT_TRANSACTION_TIMEOUT_MS),),
-        )
-        conn.execute(
+    deadline = time.monotonic() + (EXTRACT_TRANSACTION_TIMEOUT_MS / 1000)
+
+    def remaining_seconds() -> float:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("extract transaction timed out")
+        return remaining
+
+    with connect() as conn, conn.cursor() as cur:
+
+        def execute(sql: str, params: tuple[Any, ...]) -> None:
+            timeout_ms = max(1, int(remaining_seconds() * 1000))
+            cur.execute(
+                "SELECT set_config('statement_timeout', %s, true)", (str(timeout_ms),)
+            )
+            cur.execute(sql, params)
+
+        execute(
             "SELECT set_config('idle_in_transaction_session_timeout', %s, true)",
             (str(EXTRACT_TRANSACTION_TIMEOUT_MS),),
         )
-        deadline = time.monotonic() + (EXTRACT_TRANSACTION_TIMEOUT_MS / 1000)
+        execute(
+            "SELECT pg_try_advisory_xact_lock(%s, %s) AS acquired",
+            (EXTRACT_LOCK_NAMESPACE, document_id),
+        )
+        lock = cur.fetchone()
+        if not lock or not lock.get("acquired"):
+            conn.rollback()
+            return {"kind": "busy"}
 
-        def embed_before_deadline(texts):
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError("extract transaction timed out")
-            return embed_chunks(texts, timeout=remaining)
-
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT pg_try_advisory_xact_lock(%s, %s) AS acquired",
-                (EXTRACT_LOCK_NAMESPACE, document_id),
+        embed_timeout = remaining_seconds()
+        try:
+            embeddings = embed_chunks(
+                [chunk["content"] for chunk in chunks], timeout=embed_timeout
             )
-            lock = cur.fetchone()
-            if not lock or not lock.get("acquired"):
-                conn.rollback()
-                return {"kind": "busy"}
-
-            try:
-                embeddings = embed_before_deadline([chunk["content"] for chunk in chunks])
-            except Exception:
-                conn.rollback()
-                return {"kind": "embeddings_failed"}
-
             if len(embeddings) != len(chunks):
-                conn.rollback()
-                return {"kind": "embeddings_failed"}
+                raise RuntimeError("Embedding count mismatch")
+        except Exception as error:
+            remaining_seconds()
+            conn.rollback()
+            return {"kind": "embeddings_failed", "error": error}
 
-            cur.execute(
-                'DELETE FROM "DocumentChunk" WHERE "documentId" = %s',
-                (document_id,),
+        execute(
+            'DELETE FROM "DocumentChunk" WHERE "documentId" = %s',
+            (document_id,),
+        )
+        for chunk in chunks:
+            execute(
+                '''
+                INSERT INTO "DocumentChunk"
+                    ("documentId", "chunkIndex", content, "tokenCount")
+                VALUES (%s, %s, %s, %s)
+                ''',
+                (
+                    document_id,
+                    chunk["chunkIndex"],
+                    chunk["content"],
+                    chunk["tokenCount"],
+                ),
             )
-            for chunk in chunks:
-                cur.execute(
-                    '''
-                    INSERT INTO "DocumentChunk"
-                        ("documentId", "chunkIndex", content, "tokenCount")
-                    VALUES (%s, %s, %s, %s)
-                    ''',
-                    (
-                        document_id,
-                        chunk["chunkIndex"],
-                        chunk["content"],
-                        chunk["tokenCount"],
-                    ),
-                )
 
-            written = 0
-            for index, chunk in enumerate(chunks):
-                vector = "[" + ",".join(str(value) for value in embeddings[index]) + "]"
-                cur.execute(
-                    '''
-                    UPDATE "DocumentChunk"
-                    SET embedding = %s::vector
-                    WHERE "documentId" = %s
-                      AND "chunkIndex" = %s
-                    ''',
-                    (vector, document_id, chunk["chunkIndex"]),
-                )
-                written += cur.rowcount
-
-            if written != len(chunks):
-                raise RuntimeError("Failed to save all embeddings")
-            if time.monotonic() >= deadline:
-                raise TimeoutError("extract transaction timed out")
-
-            cur.execute(
-                'UPDATE "Document" SET status = %s WHERE id = %s',
-                ("processed", document_id),
+        written = 0
+        for index, chunk in enumerate(chunks):
+            vector = "[" + ",".join(str(value) for value in embeddings[index]) + "]"
+            execute(
+                '''
+                UPDATE "DocumentChunk"
+                SET embedding = %s::vector
+                WHERE "documentId" = %s
+                  AND "chunkIndex" = %s
+                ''',
+                (vector, document_id, chunk["chunkIndex"]),
             )
+            written += cur.rowcount
+
+        if written != len(chunks):
+            raise RuntimeError("Failed to save all embeddings")
+
+        execute(
+            'UPDATE "Document" SET status = %s WHERE id = %s',
+            ("processed", document_id),
+        )
+        remaining_seconds()
         conn.commit()
     return {"kind": "success", "count": written, "embeddings": embeddings}
 
@@ -254,18 +254,3 @@ def search_chunks(query_embedding: list[float], limit: int) -> list[dict[str, An
             number = float(distance)
             row["distance"] = int(number) if number.is_integer() else number
     return rows
-
-
-def list_chunks(document_id: int) -> list[dict[str, Any]]:
-    with connect() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                f'''
-                SELECT {CHUNK_COLUMNS}
-                FROM "DocumentChunk"
-                WHERE "documentId" = %s
-                ORDER BY "chunkIndex" ASC
-                ''',
-                (document_id,),
-            )
-            return list(cur.fetchall())

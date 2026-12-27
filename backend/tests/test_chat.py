@@ -134,6 +134,35 @@ def test_stream_error_does_not_emit_done(client: TestClient) -> None:
     assert "Partial" in response.text
 
 
+def test_stream_forwards_chunks_without_added_delay(client: TestClient) -> None:
+    def chunks():
+        for _ in range(40):
+            time.sleep(0.005)
+            yield MagicMock(
+                choices=[MagicMock(delta=MagicMock(content="t"), finish_reason=None)]
+            )
+        yield MagicMock(
+            choices=[MagicMock(delta=MagicMock(content=None), finish_reason="stop")]
+        )
+
+    openai_client = MagicMock()
+    openai_client.chat.completions.create.return_value = chunks()
+    with patch("rag_backend.chat.retrieve_chunks", return_value=MATCH), patch(
+        "rag_backend.chat._client",
+        return_value=openai_client,
+    ):
+        started = time.monotonic()
+        response = client.post(
+            "/api/chat",
+            json={"question": "Question"},
+            headers={"accept": "text/event-stream"},
+        )
+        elapsed = time.monotonic() - started
+    assert response.text.count("event: delta") == 40
+    assert "event: done" in response.text
+    assert elapsed < 1.5
+
+
 class _SlowStream:
     def __init__(self) -> None:
         self.closed = threading.Event()
@@ -234,5 +263,47 @@ def test_disconnect_mid_stream_closes_the_model_stream() -> None:
             sock.close()
             assert stream.closed.wait(2)
     finally:
+        server.should_exit = True
+        thread.join(timeout=2)
+
+
+def test_disconnect_during_retrieval_does_not_start_the_model(capsys) -> None:
+    retrieval_started = threading.Event()
+    release = threading.Event()
+    retrieval_finished = threading.Event()
+
+    def retrieve(*args):
+        retrieval_started.set()
+        release.wait(5)
+        retrieval_finished.set()
+        return MATCH
+
+    server, thread, port = _serve()
+    try:
+        with patch("rag_backend.chat.retrieve_chunks", side_effect=retrieve), patch(
+            "rag_backend.chat._client"
+        ) as client_factory:
+            sock = socket.create_connection(("127.0.0.1", port), timeout=3)
+            body = b'{"question":"Question"}'
+            sock.sendall(
+                b"POST /api/chat HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                b"Content-Type: application/json\r\nAccept: text/event-stream\r\n"
+                b"Content-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body
+            )
+            assert retrieval_started.wait(2)
+            sock.close()
+            output = ""
+            deadline = time.time() + 2
+            while time.time() < deadline and "cancelled" not in output:
+                time.sleep(0.02)
+                output += capsys.readouterr().out
+            assert '"outcome":"cancelled"' in output
+            assert '"httpStatus":499' in output
+            release.set()
+            assert retrieval_finished.wait(2)
+            time.sleep(0.1)
+            client_factory.assert_not_called()
+    finally:
+        release.set()
         server.should_exit = True
         thread.join(timeout=2)
