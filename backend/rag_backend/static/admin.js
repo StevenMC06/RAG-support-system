@@ -148,3 +148,34 @@ extractForm.addEventListener("htmx:afterRequest", () => {
   updateExtractButtons();
   if (button && document.activeElement === document.body) button.focus({ preventScroll: true });
 });
+
+const searchForm = document.getElementById("search-form");
+const searchQuestion = document.getElementById("search-question");
+const searchMessage = document.getElementById("search-message");
+const searchResults = document.getElementById("search-results");
+
+function questionProblem(question) {
+  if (!question.trim()) return "Enter a question.";
+  const limit = Number(searchForm.dataset.maxLength);
+  if (question.length > limit) return `The question is longer than ${limit} characters.`;
+  return null;
+}
+
+searchForm.addEventListener("htmx:beforeRequest", (event) => {
+  const problem = questionProblem(searchQuestion.value);
+  if (problem) {
+    event.preventDefault();
+    showMessage(searchMessage, problem, true);
+    searchQuestion.focus();
+    return;
+  }
+  showMessage(searchMessage, "Searching");
+  searchResults.setAttribute("aria-busy", "true");
+});
+
+showOutcome(searchForm, searchMessage, "The search did not finish. Try again.");
+
+searchForm.addEventListener("htmx:afterRequest", (event) => {
+  searchResults.removeAttribute("aria-busy");
+  if (!event.detail.successful || event.detail.xhr.status !== 200) searchResults.replaceChildren();
+});

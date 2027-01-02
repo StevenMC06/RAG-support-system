@@ -1,6 +1,7 @@
 {% extends "admin/base.html" %}
 {% block title %}Documents{% endblock %}
 {% block content %}
+<a class="skip" href="#search-question">Go to search</a>
 <section
   aria-labelledby="documents-heading"
   data-region="documents"
@@ -57,5 +58,28 @@
     <noscript><div class="message"><p>This page needs JavaScript.</p></div></noscript>
   </div>
   <template id="documents-error">{% include "admin/_error.html" %}</template>
+</section>
+<section class="search" aria-labelledby="search-heading">
+  <h2 class="page-title" id="search-heading">Search</h2>
+  <form
+    id="search-form"
+    method="post"
+    role="search"
+    aria-labelledby="search-heading"
+    data-max-length="{{ max_question_length }}"
+    hx-post="/admin/search"
+    hx-target="#search-message"
+    hx-sync="this:replace"
+    hx-request='{"timeout":60000}'
+  >
+    <label class="search-label" for="search-question">Question</label>
+    <div class="search-row">
+      <input class="search-question" id="search-question" name="question" type="text" autocomplete="off" aria-describedby="search-hint search-message">
+      <button class="button" type="submit">Search</button>
+    </div>
+    <p class="upload-hint" id="search-hint">Shows the 5 closest passages from extracted documents. A lower distance is a closer match.</p>
+    <p class="search-message" id="search-message" aria-live="polite"></p>
+  </form>
+  <div id="search-results"></div>
 </section>
 {% endblock %}
