@@ -1,60 +1,48 @@
 # Retrieval pipeline
 
-**Status: not implemented yet.** Nothing in this document exists in the
-repository as of 2026-09-01 — it records the planned design so it isn't
-lost, per [ADR-003](../adr/003-documentation-as-engineering.md). Do not
-treat any of this as current behavior.
+**Last verified against repository:** 2027-01-01
 
-## Blocking dependency
+Covers what happens after embeddings exist. See
+[ingestion-pipeline.md](ingestion-pipeline.md) for how they are written.
 
-Retrieval cannot be built or tested meaningfully until embedding
-persistence is fixed — see the ingestion gap in
-[ingestion-pipeline.md](ingestion-pipeline.md) and the concrete next step
-in [status.md](../status.md). Building a similarity index or search
-endpoint against all-`NULL` embedding columns would not be verifiable.
+## Search
 
-## Planned `POST /api/search`
+Implementation: `search.py`, `retrieval.py`, and `db.py` in
+`backend/rag_backend/`. Used by `POST /api/search` and `POST /admin/search`.
 
-Input: a user question, plus an optional result count/filter.
+1. Validate the question: text, not blank, at most 2,000 characters.
+2. Embed it with the same model as ingestion (`text-embedding-3-small`). The
+   query and the corpus must share an embedding space.
+3. Select the 5 closest chunks with a non-null embedding, ordered by
+   `embedding <=> query` (cosine distance), with parameterized SQL.
+4. Return each chunk's ID, document ID, chunk index, content, and distance.
 
-Planned behavior:
+There is no distance cutoff, so a question with no good answer still returns
+the closest chunks.
 
-1. Create an embedding for the question using the same model as ingestion
-   (`text-embedding-3-small` — the query and the corpus must share an
-   embedding space).
-2. Query `DocumentChunk` ordered by `embedding <=> queryVector` (cosine
-   distance).
-3. Return the top-K chunks with useful metadata (document ID, chunk index,
-   distance) for citation later.
+## Answers
 
-Implementation should use parameterized raw SQL (Prisma doesn't model
-`vector` operators natively) with top-K limits, per the guardrail against
-string-concatenated SQL in [status.md](../status.md).
+Implementation: `backend/rag_backend/chat.py`, `POST /api/chat`.
 
-## Planned similarity index
+1. Retrieve the 5 closest chunks as above.
+2. Send only those chunks and the question to `gpt-4.1-mini`. With no chunks,
+   return a fixed message and do not call the model.
+3. Return the answer and its citations as JSON or as a stream. See
+   [streaming chat](../operations/streaming-chat.md).
 
-Add an HNSW index only after real vectors are confirmed present (not
-before — see [status.md](../status.md) guardrails). For cosine distance
-(`<=>`), the matching operator class is generally `vector_cosine_ops`.
+## Not built: similarity index
 
-## Planned chat/answer endpoint (full RAG milestone)
+Search compares the question with every stored vector. For cosine distance
+(`<=>`), an HNSW index would use the `vector_cosine_ops` operator class.
 
-1. Add a chat/answer endpoint.
-2. Retrieve relevant chunks first (via `/api/search`).
-3. Send only retrieved context and the user question to the generation model.
-4. Return source citations tied to documents/chunks.
-5. Add observability and retry/error handling; add a basic UI.
+## Not built: background embedding worker
 
-## Design direction not yet implemented: background embedding worker
-
-The current `/api/extract` endpoint embeds synchronously during
-extraction. A future production shape should split responsibilities:
+Extraction embeds synchronously. A later version could split the work:
 
 ```text
 Upload → extract/chunk/persist → background embedding worker → persist vectors
 ```
 
-For the MVP, synchronous vector persistence (once fixed) is acceptable.
-Keep the code boundaries clean (per
-[ADR-004](../adr/004-thin-routes-isolated-services.md)) so a queue/worker
-can be introduced later without redesigning the data model.
+Keep the module boundaries clean (per
+[ADR-004](../adr/004-thin-routes-isolated-services.md)) so a queue or worker
+can be added without redesigning the data model.

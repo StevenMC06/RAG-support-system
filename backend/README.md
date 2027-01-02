@@ -1,15 +1,16 @@
 # Python backend
 
-This folder is a Python port of the RAG support API. The existing Next.js app is unchanged and remains the production path. This service currently exposes health, PDF upload, PDF text extraction, chunking, search, and chat, and reads or writes the same PostgreSQL tables created by the Prisma migrations.
+This folder is the RAG support service: the JSON API and the admin page. It uses the PostgreSQL tables created by the Prisma migrations in [prisma/](../prisma/schema.prisma).
 
-FastAPI is used because the rest of the API is a small set of JSON (and later SSE) HTTP routes. The current TypeScript handlers are thin request/response functions, and FastAPI maps that shape directly.
+It is a port of an earlier Next.js app, which is kept on the `lead/legacy-typescript` branch. [PORT_PLAN.md](PORT_PLAN.md) lists the behavior that was carried over.
 
 ## Run locally
 
-Prerequisites: Python 3.12, Node.js, the Compose Postgres service, and applied Prisma migrations. PDF text extraction runs the same `pdf-parse` engine as the TypeScript route.
+Prerequisites: Python 3.12, Node.js 24, and Docker Compose. PDF text extraction runs `pdf-parse` in a Node process, so `npm ci` in the repository root is required.
 
 ```bash
-docker compose up -d postgres
+npm ci
+docker compose up -d --wait postgres
 npx prisma migrate deploy
 
 cd backend
@@ -41,10 +42,10 @@ Upload:
 curl -X POST http://127.0.0.1:8000/api/upload -F 'document=@sample.pdf'
 ```
 
-Optional Compose service (does not start with the default `docker compose up`):
+To run the service in Docker instead, with values from the root `.env` file:
 
 ```bash
-docker compose --profile python up -d --build backend
+docker compose up -d --build backend
 ```
 
 Inside Compose the backend uses hostname `postgres` and port `5432`.
@@ -72,7 +73,7 @@ A successful upload sends `HX-Trigger: documents-changed`, which reloads the lis
 
 The page shows a server message only when the response has the `X-Admin-Fragment` header. After any other failure, or after 120 seconds, the PDF may already be stored, so the page asks the user to refresh the list before trying again.
 
-`POST /admin/documents` requires a `Host` of `localhost`, `127.0.0.1`, or `[::1]`, and an `Origin` that matches the request's scheme and host. Other requests get HTTP 403 before the body is read. `POST /api/upload` applies the same check only when the request has an `Origin` header, which browsers send on every POST. `POST /api/extract`, `/api/search`, and `/api/chat` do the same, because a page on another site could otherwise start OpenAI work without being able to read the answer. They keep their own JSON error shape, and refused search and chat requests still get an `X-Request-ID` and a timing event. `curl` and other clients that send no `Origin` keep working. This check is not in the TypeScript routes.
+`POST /admin/documents` requires a `Host` of `localhost`, `127.0.0.1`, or `[::1]`, and an `Origin` that matches the request's scheme and host. Other requests get HTTP 403 before the body is read. `POST /api/upload` applies the same check only when the request has an `Origin` header, which browsers send on every POST. `POST /api/extract`, `/api/search`, and `/api/chat` do the same, because a page on another site could otherwise start OpenAI work without being able to read the answer. They keep their own JSON error shape, and refused search and chat requests still get an `X-Request-ID` and a timing event. `curl` and other clients that send no `Origin` keep working.
 
 ### Extraction
 
@@ -102,11 +103,11 @@ The page waits up to 60 seconds. After a failure it removes the earlier passages
 
 ### Answers
 
-This section is a port of the question form in `app/page.tsx`. It sends the question to `POST /api/chat` with `Accept: text/event-stream` and shows the answer as it arrives, followed by each source's document ID, chunk number, and distance. There is no separate admin route, and `chat.py` is unchanged.
+This section sends the question to `POST /api/chat` with `Accept: text/event-stream` and shows the answer as it arrives, followed by each source's document ID, chunk number, and distance. There is no separate admin route.
 
-`static/answers.js` reads the stream with the same rules as `lib/chat-stream-client.ts`. Only a `done` event means the answer is complete. If the stream ends without it, sends an `error` event, or is malformed, the page keeps the text so far, labels it "Answer (incomplete)", and says the answer was interrupted. It never displays the server's error text. The question stays in the field, so asking again retries.
+`static/answers.js` reads the stream. Only a `done` event means the answer is complete. If the stream ends without it, sends an `error` event, or is malformed, the page keeps the text so far, labels it "Answer (incomplete)", and says the answer was interrupted. It never displays the server's error text. The question stays in the field, so asking again retries.
 
-Stop closes the connection. The server then closes the model stream, or never starts it if the search was still running. Embedding and database work that already started can still finish. The page has no time limit for answers, as in the TypeScript page.
+Stop closes the connection. The server then closes the model stream, or never starts it if the search was still running. Embedding and database work that already started can still finish. The page has no time limit for answers.
 
 See [streaming chat](../documentation/operations/streaming-chat.md) for the event format.
 
@@ -143,38 +144,29 @@ These tests open `/admin` in headless Chromium against a local server with mocke
 
 Plain `pytest` does not run them. They are a separate command because Playwright's synchronous API can conflict with the async code in the other tests. CI runs both.
 
-## Mapping to current TypeScript routes
+## API routes
 
-| Current route | Python in this slice | Notes |
-| --- | --- | --- |
-| `GET /api/health` (`app/api/health/route.ts`) | `GET /api/health` | Same path, same `{ ok: true }` / `{ ok: false }` body, HTTP 503 when pgvector is missing or the database check fails. Connection and statement timeouts are about 5 seconds. |
-| Prisma `$queryRaw` health query | `rag_backend.db.pgvector_installed` | Same SQL: `SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector') AS installed`. |
-| `POST /api/upload` (`app/api/upload/route.ts`) | `POST /api/upload` | Same multipart field, validation errors, 10 MB limit, sanitized stored filename, `<uuid>.pdf` S3 key, and `{ success: true, document }` body. |
-| `lib/s3.ts` `uploadedToS3` | `rag_backend.s3.upload_pdf` | Explicit keys only when both `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` are set; otherwise the default credential chain. |
-| `prisma.document.create` | `rag_backend.db.create_document` | Inserts into `"Document"` after the S3 upload. |
-| `prisma.document.findMany` / `findUnique` | `list_documents`, `get_document` | Read helpers against `"Document"`. |
-| `GET /api/upload` (`app/api/upload/route.ts`) | `GET /api/upload` | Newest first, capped at 100, `{ success: true, documents }`, and HTTP 500 `Unable to list documents` on failure. |
-| `POST /api/extract` (`app/api/extract/route.ts`) | `POST /api/extract` | Same validation, 400/404/409/422/500/502 bodies, success body, embedding batches of 64, advisory lock, transactional replace, and `processed` status. |
-| `lib/chunkTest.ts` | `rag_backend.chunking.chunk_text` | Same tokenizer, cleaning, sentence split, and overlap rules. |
-| `lib/s3.ts` `downloadFromS3` | `rag_backend.s3.download_pdf` | Reads the stored object key from the configured bucket. |
-| `lib/telemetry.ts` | `rag_backend.telemetry` | Same event names, fields, error categories, and request ID linking. |
-| `lib/embeddings.ts` | `rag_backend.embeddings` | `text-embedding-3-small`, float encoding, batches of 64. |
-| `POST /api/search` (`app/api/search/route.ts`) | `POST /api/search` | Same question validation, trimmed question, 5-result limit, cosine-distance ordering, and `{ success, question, results }` body. |
-| `lib/retrieval.ts` `retrieveChunks` | `rag_backend.retrieval.retrieve_chunks` | Embeds the trimmed question, requires a finite 1536-dimension vector, and searches chunks with a non-null embedding. |
-| `POST /api/chat` (`app/api/chat/route.ts`) | `POST /api/chat` | Same question validation, retrieval, `gpt-4.1-mini` prompt, JSON fallback, SSE events, and `X-Request-ID` header. |
+| Route | Behavior |
+| --- | --- |
+| `GET /api/health` | `{ ok: true }`, or HTTP 503 with `{ ok: false }` when pgvector is missing or the database check fails |
+| `GET /api/upload` | `{ success: true, documents }`, newest first, at most 100 |
+| `POST /api/upload` | Multipart field `document`; stores the PDF in S3, then inserts the row; returns `{ success: true, document }` |
+| `POST /api/extract` | `{ documentId }`; replaces the document's chunks and vectors and marks it `processed`; returns the counts |
+| `POST /api/search` | `{ question }`; returns `{ success, question, results }` with the 5 closest chunks |
+| `POST /api/chat` | `{ question }`; answers with citations as JSON, or as events with `Accept: text/event-stream` |
 
-PDF text is extracted with the same `pdf-parse` engine as the TypeScript route, including its default `-- n of m --` page markers. See [PORT_PLAN.md](PORT_PLAN.md).
+Status codes and error messages are in [PORT_PLAN.md](PORT_PLAN.md). FastAPI's generated documentation pages are turned off.
 
-Streaming chat waits for the next model chunk and a client disconnect at the same time, so each chunk is forwarded when it arrives. Search and chat embedding calls use the OpenAI SDK default timeout, as in TypeScript. Extract embedding calls also use the SDK retries. All attempts for a batch share the time left in the extract transaction.
+Extracted text includes the default `-- n of m --` page markers from `pdf-parse`.
+
+Streaming chat waits for the next model chunk and a client disconnect at the same time, so each chunk is forwarded when it arrives. Search and chat embedding calls use the OpenAI SDK default timeout. Extract embedding calls also use the SDK retries. All attempts for a batch share the time left in the extract transaction.
 
 Each statement in the extract transaction may run only for the time left in the five-minute limit. An expired transaction is rolled back and returns HTTP 500.
 
 The `cl100k_base` vocabulary is stored in `rag_backend/tiktoken_cache`, so startup needs no network access. `tiktoken` checks its hash when loading it. Setting `TIKTOKEN_CACHE_DIR` overrides this location.
 
-Search, chat, retrieval, embedding, and answer generation write the same JSON timing events to standard output as `lib/telemetry.ts`. The request event ID matches `X-Request-ID`. See [request timing](../documentation/operations/request-timing.md).
+Search, chat, retrieval, embedding, and answer generation write JSON timing events to standard output. The request event ID matches `X-Request-ID`. See [request timing](../documentation/operations/request-timing.md).
 
-As in TypeScript, disconnecting during retrieval returns HTTP 499 and prevents the model call, but embedding and database work already running can finish.
+Disconnecting during retrieval returns HTTP 499 and prevents the model call, but embedding and database work already running can finish.
 
-The service exposes only the routes in the table and the admin page below. FastAPI's generated documentation pages are turned off because the TypeScript API has none.
-
-The Python service does not run Prisma migrations. Apply them with the existing `npx prisma migrate deploy` flow. Do not change the schema from this folder.
+The service does not run Prisma migrations. Apply them with `npx prisma migrate deploy` from the repository root.

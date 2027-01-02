@@ -1,6 +1,6 @@
 # Python port plan
 
-This plan is based on the current TypeScript routes and libraries, not on older docs. Health, upload, extraction, search, chat, and the document list are ported. The Next.js app stays in place until each later slice matches the behavior below.
+The port is complete and the Next.js app has been removed. This plan is kept because it records the behavior the Python service must keep. TypeScript names and `lib/` paths below refer to the `lead/legacy-typescript` branch.
 
 Schema stays on the Prisma migrations. The Python service must use the existing `"Document"` and `"DocumentChunk"` tables, including `DocumentChunk.embedding vector(1536)`.
 
@@ -175,12 +175,11 @@ The Python `GET /api/upload` route uses the same order and cap.
 
 ## Ambiguous or easy-to-miss current behavior
 
-- `docs/deploy-ec2.md` says health means `SELECT 1`. The implemented handler checks for the `vector` extension, not `SELECT 1`. The Python health route follows the code.
+- Health checks for the `vector` extension, not only `SELECT 1`.
 - Health reports database connectivity only through HTTP 503 `{ ok: false }`. There is no separate `database` field.
-- `documentation/operations/aws-and-s3.md` still describes keys as `<uuid>.<ext>`. Current `lib/s3.ts` always writes `<uuid>.pdf`.
+- S3 keys always end in `.pdf`, whatever the uploaded filename was.
 - Upload checks MIME type `application/pdf` only. It does not inspect PDF magic bytes.
 - Search and chat measure question length with JavaScript `string.length` (UTF-16 code units). The Python routes use the same UTF-16 length.
 - Extract accepts `documentId` only when `typeof === "number"` and `Number.isInteger`. JSON `1.0` is an integer in JavaScript. String `"1"` is rejected.
 - JSON chat fallback omits `question`; a successful model answer includes it.
 - The extract transaction stays open during embedding calls. A Python port that commits earlier would change lock and rollback behavior.
-- `GET /api/health` is the current path. This slice uses that same path on the Python service.

@@ -1,6 +1,6 @@
 # AWS and S3
 
-**Last verified against repository:** 2026-09-01 (`lib/s3.ts` read directly)
+**Last verified against repository:** 2027-01-01 (`backend/rag_backend/s3.py`)
 
 ## Purpose
 
@@ -10,11 +10,10 @@ S3 stores original PDF bytes; PostgreSQL stores everything else
 
 ## Object key strategy
 
-Implementation: `uploadedToS3` in `lib/s3.ts`.
+Implementation: `upload_pdf` in `backend/rag_backend/s3.py`.
 
-```ts
-const extension = file.name.split(".").pop() ?? "pdf";
-const key = `${randomUUID()}.${extension}`;
+```python
+key = f"{uuid.uuid4()}.pdf"
 ```
 
 - Keys are UUID-based, not derived from the original filename, so two
@@ -23,7 +22,7 @@ const key = `${randomUUID()}.${extension}`;
 - The original filename is kept separately as `Document.filename`
   metadata, not used as the storage identifier.
 - **Note:** the key currently has no folder prefix (e.g. no `documents/`
-  segment) — just `<uuid>.<ext>` directly in the bucket root. If a
+  segment) — just `<uuid>.pdf` directly in the bucket root. If a
   prefixed layout is wanted later (for lifecycle rules or organization),
   it's a small, isolated change to this one function.
 
@@ -66,8 +65,7 @@ See [ADR-016](../adr/016-iam-least-privilege-private-s3.md) and
 ## Credential safety rules
 
 - Never print secret values in logs, even for debugging — confirm
-  presence (`process.env.AWS_ACCESS_KEY_ID ? "set" : "missing"`), not
-  content.
+  presence (set or missing), not content.
 - Before deploying anywhere beyond local development, move to the
   platform's secret manager and prefer short-lived roles/workload identity
   over long-lived access keys where the platform supports it.

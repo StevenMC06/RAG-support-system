@@ -1,5 +1,7 @@
 # Stream chat answers with cancellation and latency metrics
 
+History: this describes the TypeScript app, which is kept on the `lead/legacy-typescript` branch.
+
 ## Proposed pull request
 
 Head branch: `feature/streaming-chat`

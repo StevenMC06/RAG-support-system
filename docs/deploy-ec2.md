@@ -1,70 +1,55 @@
-# Deploy on one EC2 instance
+# Run on one EC2 instance
 
-Run the Next.js app and PostgreSQL with Docker Compose on a single instance. This does not use Terraform or Kubernetes.
+Run the Python service and PostgreSQL with Docker Compose on a single instance, for private use through an SSH tunnel. These steps have not been tested on an instance since the Next.js app was removed.
+
+The service has no login. Do not put it behind a public reverse proxy or open its port until it has authentication.
 
 ## Instance
 
-Use a small Ubuntu instance. Install Docker Engine and the Compose plugin, then clone this repository onto the instance.
+Use a small Ubuntu instance. Install Docker Engine with the Compose plugin, and Node.js 24 for the database migrations. Clone this repository onto the instance.
 
-Open SSH from a restricted address and HTTP (and HTTPS, once you add certificates) to the world. Do not open port 3000 or 5433 in the security group. The app is reached through the reverse proxy. Postgres is published on the host at 5433 only so a local client can reach it; that port should stay private.
+Open only SSH, from a restricted address. Do not open port 8000 or 5433 in the security group. Compose publishes the service on the instance's `127.0.0.1:8000`, and Postgres on 5433.
 
 ## Environment
 
-Create `.env` in the repository directory. `.env.example` lists the names. Fill in real values on the instance and do not commit them.
+Copy `.env.example` to `.env` in the repository directory and fill in real values. Do not commit it.
 
+- `DATABASE_URL` (keep the example value; the migration command uses it)
 - `AWS_REGION`
 - `AWS_BUCKET_NAME`
 - `AWS_ACCESS_KEY_ID`
 - `AWS_SECRET_ACCESS_KEY`
 - `OPENAI_API_KEY`
 
-Compose passes those through to the `app` service. It sets `DATABASE_URL` itself to `postgresql://rag_user:rag_password@postgres:5432/rag_support`. The host is the Compose service name, port 5432 inside the network. That is not the host address `localhost:5433` used by `npm run dev`. The user and password match `compose.yaml` and are for this private database only.
+Compose passes the AWS and OpenAI values to the `backend` service and sets its `DATABASE_URL` itself, with host `postgres` and port 5432.
 
-## Migrations
-
-Start the database, apply the committed migrations from the app image, then start the app.
+## Start
 
 ```bash
-docker compose up -d postgres
-docker compose run --rm --workdir /opt/prisma-cli app \
-  node node_modules/prisma/build/index.js migrate deploy
-docker compose up -d --build app
+npm ci
+docker compose up -d --wait postgres
+npx prisma migrate deploy
+docker compose up -d --build backend
 ```
 
-`migrate deploy` applies files in `prisma/migrations`. It does not create new migrations. If the migrate command cannot connect, check `docker compose ps` and wait until `postgres` is healthy, then run it again.
+`migrate deploy` applies the files in `prisma/migrations`. It does not create new migrations.
 
-## Reverse proxy
+## Open the admin page
 
-Install nginx on the host and proxy to `127.0.0.1:3000`. Buffering must be off. Otherwise streamed chat tokens sit in the proxy until the whole answer is finished.
+On your own computer:
 
-```nginx
-server {
-    listen 80;
-    server_name _;
-
-    location / {
-        proxy_pass http://127.0.0.1:3000;
-        proxy_http_version 1.1;
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header Connection "";
-
-        proxy_buffering off;
-        proxy_cache off;
-        gzip off;
-        proxy_read_timeout 300s;
-        add_header X-Accel-Buffering no;
-    }
-}
+```bash
+ssh -N -L 8000:127.0.0.1:8000 ubuntu@your-instance
 ```
 
-`POST /api/chat` with `Accept: text/event-stream` is the streaming route.
+Then open <http://127.0.0.1:8000/admin>. Use the same port on both sides, because the page accepts only a local address that matches the request.
 
 ## Check
 
+On the instance:
+
 ```bash
-curl -sS http://127.0.0.1:3000/api/health
+curl -sS http://127.0.0.1:8000/api/health
 ```
 
-`{"ok":true}` means the app can run `SELECT 1` against Postgres. `{"ok":false}` with HTTP 503 means it cannot. The body does not include the database error.
+`{"ok":true}` means the database answered and the `vector` extension is installed. `{"ok":false}` with HTTP 503 means one of those failed. The body does not include the database error.
