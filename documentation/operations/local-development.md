@@ -1,11 +1,11 @@
 # Local development
 
-**Last verified against repository:** 2026-09-01 (`compose.yaml`,
-`prisma/migrations/`, `prisma/schema.prisma` read directly)
+**Last verified against repository:** 2027-01-01 (`compose.yaml`,
+`prisma/migrations/`, `prisma/schema.prisma`)
 
 ## Database: Docker Compose PostgreSQL + pgvector
 
-`compose.yaml` defines the database below, plus an `app` service that builds the Next.js image. `docker compose up -d postgres` starts only the database. `docker compose up -d --build` also starts the app on port 3000.
+`compose.yaml` defines the database below, plus a `backend` service that builds the Python image. `docker compose up -d postgres` starts only the database. `docker compose up -d --build` also starts the backend on `127.0.0.1:8000`.
 
 ```yaml
 services:
@@ -51,21 +51,15 @@ Start/stop:
 
 ```bash
 docker compose up -d postgres   # database only (creates the volume on first run)
-docker compose up -d --build    # database and the Next.js app
+docker compose up -d --build    # database and the backend
 docker compose down             # stop; volume is preserved
 ```
 
 ## Prisma
 
-Schema: `prisma/schema.prisma`. This project uses Prisma 7's
-`prisma-client` generator with a custom output path:
-
-```prisma
-generator client {
-  provider = "prisma-client"
-  output   = "../app/generated/prisma"
-}
-```
+Schema: `prisma/schema.prisma`. Prisma 7 is used only for
+the schema and its migrations. The Python service runs its own SQL through
+`psycopg`, so there is no generated client.
 
 Migration history (`prisma/migrations/`), oldest first:
 
@@ -93,8 +87,8 @@ change base images again, watch for the same symptom.
 Standard commands:
 
 ```bash
-npx prisma generate         # generate client after npm ci or schema changes
-npx prisma migrate dev      # apply migrations locally
+npx prisma migrate deploy   # apply committed migrations
+npx prisma migrate dev      # create a migration after a schema change
 npx prisma studio            # inspect data
 ```
 
@@ -104,21 +98,16 @@ npx prisma studio            # inspect data
 - `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
   `AWS_BUCKET_NAME` — see
   [operations/aws-and-s3.md](aws-and-s3.md).
-- `OPENAI_API_KEY` — used by `lib/embeddings.ts`.
+- `OPENAI_API_KEY` — used for embeddings and answers.
 
 Never commit real values for these; see
 [ADR-017](../adr/017-env-vars-for-secrets.md).
 
-## Build checks and existing local container
+## CI checks and existing local container
 
-CI runs `npx prisma generate` after `npm ci`; the generated client is not
-committed. Generation does not require a running database. Model clients are
-initialized at call time, so production builds do not require OpenAI credentials.
-Actual embedding/answer calls still require `OPENAI_API_KEY` in the server
-environment. No production API key needs to be added to GitHub for build checks. The build
-step sets a nonsecret `AWS_REGION` placeholder because the existing S3 client
-is still initialized at module loading; no AWS credentials or calls are needed
-for the build.
+CI (`.github/workflows/quality.yml`) runs `npm ci`, ESLint, and
+`npx prisma migrate deploy` against a fresh pgvector database, then the Python
+and browser tests. It needs no AWS or OpenAI credentials.
 
 If Compose reports that `rag-postgres` already exists, inspect its port and
 volume before making changes. The existing local container was verified to use

@@ -1,21 +1,26 @@
+import js from "@eslint/js";
 import { defineConfig, globalIgnores } from "eslint/config";
-import nextVitals from "eslint-config-next/core-web-vitals";
-import nextTs from "eslint-config-next/typescript";
+import globals from "globals";
 
-const eslintConfig = defineConfig([
-  ...nextVitals,
-  ...nextTs,
-  // Override default ignores of eslint-config-next.
+export default defineConfig([
+  js.configs.recommended,
+  {
+    files: ["backend/rag_backend/static/**/*.js"],
+    languageOptions: {
+      sourceType: "script",
+      globals: { ...globals.browser, htmx: "readonly" },
+    },
+  },
+  {
+    files: ["backend/rag_backend/static/answers.js"],
+    languageOptions: { globals: { showMessage: "readonly" } },
+  },
+  {
+    files: ["**/*.mjs"],
+    languageOptions: { globals: globals.node },
+  },
   globalIgnores([
-    // Default ignores of eslint-config-next:
-    ".next/**",
-    "out/**",
-    "build/**",
-    "coverage/**",
-    "next-env.d.ts",
     "backend/.venv/**",
     "backend/rag_backend/static/htmx.min.js",
   ]),
 ]);
-
-export default eslintConfig;

@@ -3,6 +3,7 @@ import threading
 import time
 from unittest.mock import MagicMock, patch
 
+import pytest
 import uvicorn
 from fastapi.testclient import TestClient
 
@@ -108,6 +109,82 @@ def test_stream_fallback_events(client: TestClient) -> None:
         'event: delta\ndata: {"type":"delta","text":"No relevant document content is available."}\n\n'
         'event: done\ndata: {"type":"done"}\n\n'
     )
+
+
+@pytest.mark.parametrize(
+    ("accept", "streams"),
+    [
+        ("text/event-stream", True),
+        ("application/json, TEXT/EVENT-STREAM; q=0.5", True),
+        ("application/json", False),
+        ("*/*", False),
+        ("text/event-stream;q=0", False),
+        ("text/event-stream;q=2", False),
+        ("text/event-stream;q=invalid", False),
+    ],
+)
+def test_streams_only_for_positive_explicit_acceptance(
+    client: TestClient, accept: str, streams: bool
+) -> None:
+    with patch("rag_backend.chat.retrieve_chunks", return_value=[]):
+        response = client.post(
+            "/api/chat", json={"question": "Question"}, headers={"accept": accept}
+        )
+    expected = "text/event-stream" if streams else "application/json"
+    assert response.headers["content-type"].startswith(expected)
+
+
+def test_model_startup_failure_is_a_safe_http_error(client: TestClient) -> None:
+    openai_client = MagicMock()
+    openai_client.chat.completions.create.side_effect = RuntimeError("private detail")
+    with patch("rag_backend.chat.retrieve_chunks", return_value=MATCH), patch(
+        "rag_backend.chat._client",
+        return_value=openai_client,
+    ):
+        response = client.post(
+            "/api/chat",
+            json={"question": "Question"},
+            headers={"accept": "text/event-stream"},
+        )
+    assert response.status_code == 500
+    assert response.json() == {"success": False, "message": "Chat failed"}
+    assert response.headers["x-request-id"]
+    openai_client.close.assert_called_once()
+
+
+def _model_chunk(text: str | None, finish_reason: str | None) -> MagicMock:
+    return MagicMock(
+        choices=[MagicMock(delta=MagicMock(content=text), finish_reason=finish_reason)]
+    )
+
+
+@pytest.mark.parametrize("mode", ["throw", "content_filter", "missing-stop", "empty"])
+def test_incomplete_model_output_is_not_marked_done(client: TestClient, mode: str) -> None:
+    def chunks():
+        if mode == "empty":
+            yield _model_chunk(None, "stop")
+            return
+        yield _model_chunk("Partial", None)
+        if mode == "throw":
+            raise RuntimeError("private detail")
+        if mode == "content_filter":
+            yield _model_chunk(None, "content_filter")
+
+    openai_client = MagicMock()
+    openai_client.chat.completions.create.return_value = chunks()
+    with patch("rag_backend.chat.retrieve_chunks", return_value=MATCH), patch(
+        "rag_backend.chat._client",
+        return_value=openai_client,
+    ):
+        response = client.post(
+            "/api/chat",
+            json={"question": "Question"},
+            headers={"accept": "text/event-stream"},
+        )
+    assert ("Partial" in response.text) is (mode != "empty")
+    assert "event: error" in response.text
+    assert "event: done" not in response.text
+    assert "private detail" not in response.text
 
 
 def test_stream_error_does_not_emit_done(client: TestClient) -> None:

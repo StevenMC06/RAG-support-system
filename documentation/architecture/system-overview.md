@@ -1,6 +1,6 @@
 # System overview
 
-**Last verified against repository:** 2026-09-01 (routes, `prisma/schema.prisma`, `lib/`, `compose.yaml` read directly)
+**Last verified against repository:** 2027-01-01 (`backend/`, `prisma/schema.prisma`, `compose.yaml`)
 
 ## Target pipeline
 
@@ -17,51 +17,39 @@ Browser upload
   → generate an answer
 ```
 
-## Implemented vs. planned
+## Where each stage lives
 
-| Stage | Status | Where |
-|---|---|---|
-| Upload + validation | Implemented | `app/api/upload/route.ts` |
-| S3 storage | Implemented | `lib/s3.ts` |
-| Document metadata | Implemented | `prisma/schema.prisma` (`Document`), `app/api/upload/route.ts` |
-| Text extraction | Implemented | `app/api/extract/route.ts` (via `pdf-parse`) |
-| Chunking | Implemented | `lib/chunkTest.ts` |
-| Embedding generation | Implemented | `lib/embeddings.ts` (OpenAI `text-embedding-3-small`) |
-| Embedding **persistence** | **Not implemented** | see below |
-| Vector similarity index | Not implemented | — |
-| `/api/search` (retrieval) | Not implemented | — |
-| Chat/answer generation with citations | Not implemented | — |
+| Stage | Where |
+|---|---|
+| Upload and validation | `backend/rag_backend/upload.py` |
+| S3 storage | `backend/rag_backend/s3.py` |
+| Database access | `backend/rag_backend/db.py`, schema in `prisma/schema.prisma` |
+| Text extraction | `backend/rag_backend/pdf.py`, which runs `backend/extract_pdf.mjs` |
+| Chunking | `backend/rag_backend/chunking.py` |
+| Embeddings | `backend/rag_backend/embeddings.py` |
+| Extraction flow | `backend/rag_backend/extract.py` |
+| Vector search | `backend/rag_backend/retrieval.py`, `search.py` |
+| Answers with citations | `backend/rag_backend/chat.py` |
+| Admin page | `backend/rag_backend/admin.py`, `templates/`, `static/` |
 
-The single blocking gap right now: `app/api/extract/route.ts` computes
-embeddings and checks `embeddings.length === chunks.length`, but
-`prisma.documentChunk.createMany(...)` only writes `documentId`,
-`chunkIndex`, `content`, and `tokenCount` — the embedding vectors are
-computed and then discarded. Until chunk rows are written with their
-vectors attached, this is a **document chunking pipeline, not a
-retrievable RAG index**. Full detail and the concrete next step are in
-[status.md](../status.md).
+There is no vector similarity index yet.
 
-## Python backend
+## Service
 
-The Python service in `backend/` runs beside the Next.js app and is optional.
-It serves the same API routes and uses the same database, bucket, and models.
+One FastAPI service provides the JSON API and the admin page.
 See [backend/README.md](../../backend/README.md).
 
 ```mermaid
 flowchart LR
-    Client[API client] --> Next[Next.js API routes]
-    Client -. optional python profile .-> Python[FastAPI backend]
+    Client[API client] --> Python[FastAPI backend]
     Site[Browser page on another site] -->|upload, extract, search, or chat with foreign Origin| Refused
-    Next --> DB[(PostgreSQL with pgvector)]
-    Python --> DB
-    Next --> S3[(Amazon S3)]
-    Python --> S3
-    Next --> OpenAI[OpenAI embeddings and chat]
-    Python --> OpenAI
+    Python --> DB[(PostgreSQL with pgvector)]
+    Python --> S3[(Amazon S3)]
+    Python --> OpenAI[OpenAI embeddings and chat]
     Python --> Parser[Node pdf-parse process]
     Python --> Vocabulary[Bundled cl100k_base vocabulary]
-    Next --> Logs[JSON timing events on stdout]
-    Python --> Logs
+    Python --> Logs[JSON timing events on stdout]
+    Prisma[Prisma CLI migrations] -->|create tables| DB
     Admin[Admin browser on localhost] --> AdminPage[FastAPI admin page]
     AdminPage -->|list documents| Python
     AdminPage -->|upload PDF, extract text, search, or ask| Origin{Local host and same origin?}
@@ -69,13 +57,12 @@ flowchart LR
     Origin -->|no| Refused[HTTP 403]
 ```
 
-The admin page is part of the FastAPI service. It reads and uploads documents,
-extracts their text, and searches it through the same functions as the JSON
-API. Admin uploads, extractions, and searches must pass the origin check.
-For answers, the page calls `POST /api/chat` directly. The Python
-`POST /api/upload`, `/api/extract`, `/api/search`, and `/api/chat` routes apply
-it when the request has an `Origin` header, so clients that are not browsers
-are unaffected. The Next.js routes have no such check.
+The admin page reads and uploads documents, extracts their text, and searches
+it through the same functions as the JSON API. Admin uploads, extractions, and
+searches must pass the origin check. For answers, the page calls
+`POST /api/chat` directly. `POST /api/upload`, `/api/extract`, `/api/search`,
+and `/api/chat` apply the check when the request has an `Origin` header, so
+clients that are not browsers are unaffected.
 
 ```mermaid
 sequenceDiagram
@@ -254,17 +241,18 @@ be trustworthy on top of an unverified ingestion path.
 
 ## Stack
 
-- Next.js API routes, TypeScript
-- Prisma (`@prisma/client` / `prisma` 7.x, using the `prisma-client`
-  generator with a custom client output at `app/generated/prisma`)
+- Python 3.12 and FastAPI, with Jinja2 templates and htmx for the admin page
+- `psycopg` for database access
+- Prisma CLI 7.x for the schema and migrations only
 - PostgreSQL 17 via the `pgvector/pgvector:pg17` Docker image (not plain
   `postgres:17` — see [ADR-019](../adr/019-pgvector-for-embeddings.md))
 - pgvector extension for embedding storage and similarity search
-- Amazon S3 (`@aws-sdk/client-s3`) for original PDF bytes
+- Amazon S3 (`boto3`) for original PDF bytes
 - OpenAI `text-embedding-3-small` embeddings (see
-  [ADR-020](../adr/020-embedding-provider-and-model.md))
-- `pdf-parse` (`PDFParse`) for text extraction
-- `js-tiktoken` (`cl100k_base` encoding) for token-aware chunking
+  [ADR-020](../adr/020-embedding-provider-and-model.md)) and `gpt-4.1-mini`
+  answers
+- `pdf-parse` on Node for text extraction
+- `tiktoken` (`cl100k_base` encoding) for token-aware chunking
 
 See [ingestion-pipeline.md](ingestion-pipeline.md) and
 [retrieval-pipeline.md](retrieval-pipeline.md) for per-stage detail, and

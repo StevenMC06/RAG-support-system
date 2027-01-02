@@ -57,7 +57,7 @@ def pgvector_installed() -> bool:
     """Return whether the vector extension is installed.
 
     Raises on connection or query failure so the health route can map that
-    to HTTP 503, matching the TypeScript handler.
+    to HTTP 503.
     """
     with connect(
         connect_timeout=HEALTH_CONNECT_TIMEOUT_SECONDS,

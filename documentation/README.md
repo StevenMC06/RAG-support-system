@@ -21,7 +21,8 @@ documentation/
 
 **Start here depending on what you need:**
 
-- Streaming feature PR handoff → [review handoff](handoffs/streaming-chat.md)
+- Roadmap and phase plans → [ROADMAP.md](../ROADMAP.md), [plans/](plans/)
+- Streaming feature PR handoff (TypeScript app, history only) → [review handoff](handoffs/streaming-chat.md)
 
 - Planned local-first platform and feature sequence → [platform roadmap](architecture/platform-roadmap.md)
 - Implemented request/call IDs and timing → [request timing](operations/request-timing.md)
@@ -40,6 +41,10 @@ Each ADR is one decision: what we chose, why, what we rejected, and what
 would make us revisit it. They're numbered in the order they were made and
 are meant to stay immutable — see [ADR-018](adr/018-documentation-structure.md).
 
+ADRs 001-020, the plans for phases 2-5, `handoffs/`, and `archive/` were
+written while the Next.js app existed. Paths in them that start with `app/` or
+`lib/` refer to the `lead/legacy-typescript` branch.
+
 | ADR | Decision |
 |---|---|
 | [001](adr/001-learn-backend-in-visible-layers.md) | Learn the backend in visible layers before AI/RAG abstractions |
@@ -56,12 +61,13 @@ are meant to stay immutable — see [ADR-018](adr/018-documentation-structure.md
 | [012](adr/012-one-database-per-application.md) | One database and Compose project per application |
 | [013](adr/013-compose-managed-names-and-volumes.md) | Let Compose manage names; volumes hold the real data |
 | [014](adr/014-prisma-schema-migrations-source-of-truth.md) | Prisma schema + migrations are the DB source of truth |
-| [015](adr/015-reusable-prisma-client.md) | Reusable Prisma client, verified to actually exist |
+| [015](adr/015-reusable-prisma-client.md) | Reusable Prisma client (superseded by 021) |
 | [016](adr/016-iam-least-privilege-private-s3.md) | Dedicated IAM identity, least privilege, private S3 |
 | [017](adr/017-env-vars-for-secrets.md) | Secrets and config live in environment variables |
 | [018](adr/018-documentation-structure.md) | This documentation structure |
 | [019](adr/019-pgvector-for-embeddings.md) | pgvector over a dedicated vector database |
 | [020](adr/020-embedding-provider-and-model.md) | OpenAI `text-embedding-3-small`, batched |
+| [021](adr/021-python-service-replaces-nextjs.md) | The Python service replaces the Next.js app |
 
 ## Adding a new ADR
 

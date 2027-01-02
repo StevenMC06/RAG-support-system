@@ -1,14 +1,20 @@
 # Current status
 
-## Update: 2026-12-12
+## Update: 2027-01-01
 
-`app/api/extract/route.ts` writes embeddings. Chunk replacement and a single parameterized `UPDATE` per vector run in one transaction. Search and cited chat read `DocumentChunk.embedding`. There is still no HNSW index.
+The Python service in `backend/` is the only application. The Next.js app was
+removed after a live check with real S3, PostgreSQL, and OpenAI, recorded in
+the [phase 10 plan](plans/phase-10-migration-review.md). The old code is on
+the `lead/legacy-typescript` branch. Roadmap phases 6-9 are on hold; see
+[ROADMAP.md](../ROADMAP.md).
 
-This is a reading of the code and tests, not a new live check against Postgres or the model provider. The September note below that said embeddings were computed but not stored was wrong once those writes landed. It has been corrected.
+Extraction writes embeddings. Chunk replacement and a single parameterized
+`UPDATE` per vector run in one transaction. Search and cited chat read
+`DocumentChunk.embedding`. There is still no HNSW index.
 
 Hybrid search, managed tracing, reranking, and routing are planned. See [request timing](operations/request-timing.md), [streaming chat](operations/streaming-chat.md), and the [platform roadmap](architecture/platform-roadmap.md).
 
-**Last verified against repository:** 2026-12-12 (extract route, retrieval SQL, and `prisma/migrations/20260809224012_add_chunk_embedding`).
+**Last verified against repository:** 2027-01-01.
 
 This file changes often. Decisions belong in `adr/`; this file is "where we are right now."
 
@@ -18,20 +24,20 @@ Upload, extraction, chunking, embedding writes, vector search, and cited chat ar
 
 What is not done:
 
-- A live query should confirm `embedding IS NOT NULL` on a real document before adding an HNSW index.
+- There is no HNSW index.
 - Authentication, orphaned S3 cleanup, and an evaluation set are still open.
 
 ## Open discrepancies between docs and repository
 
 Found while restructuring documentation on 2026-09-01 — resolve by fixing the code, or by correcting the record if the description was simply wrong:
 
-- **Filename sanitization.** Resolved: `app/api/upload/route.ts` sanitizes the stored display name (path separators and control characters removed, length capped at 255, empty result replaced with `document.pdf`). The S3 key is unchanged.
-- **S3 key prefix.** ADR-009 and `lib/s3.ts` use `<uuid>.pdf` with no prefix; the archived log records an earlier proposal. Functionally fine (still unique), but worth deciding deliberately if a prefix is wanted.
+- **Filename sanitization.** Resolved: `backend/rag_backend/filenames.py` sanitizes the stored display name (path separators and control characters removed, length capped at 255, empty result replaced with `document.pdf`). The S3 key is unchanged.
+- **S3 key prefix.** ADR-009 and `backend/rag_backend/s3.py` use `<uuid>.pdf` with no prefix; the archived log records an earlier proposal. Functionally fine (still unique), but worth deciding deliberately if a prefix is wanted.
 - **`container_name` in `compose.yaml`.** ADR-013 prefers letting Compose manage container names; `compose.yaml` sets `container_name: rag-postgres` explicitly. Not necessarily wrong, but an undecided deviation — see [ADR-013](adr/013-compose-managed-names-and-volumes.md).
 
 ## Known technical debt (tracked, not urgent)
 
-- **Orphaned S3 objects.** If S3 upload succeeds but the Prisma insert fails, the S3 object is never cleaned up. No compensation/reconciliation step exists yet. See [ADR-008](adr/008-s3-upload-before-db-row.md).
+- **Orphaned S3 objects.** If S3 upload succeeds but the database insert fails, the S3 object is never cleaned up. No compensation/reconciliation step exists yet. See [ADR-008](adr/008-s3-upload-before-db-row.md).
 - **Overly broad IAM policy.** The backend's IAM identity still uses `AmazonS3FullAccess` instead of a bucket-scoped custom policy. See [ADR-016](adr/016-iam-least-privilege-private-s3.md) and [operations/aws-and-s3.md](operations/aws-and-s3.md).
 
 ## Guardrails
@@ -55,7 +61,7 @@ Found while restructuring documentation on 2026-09-01 — resolve by fixing the 
 - [x] pgvector extension is installed and enabled.
 - [x] `DocumentChunk.embedding vector(1536)` is migrated.
 - [x] The extract route writes embedding arrays onto `DocumentChunk.embedding`.
-- [ ] A live row check confirms those arrays are non-null after this correction.
+- [x] A live row check confirms those arrays are non-null (1 chunk, 1 vector, 1,536 dimensions on 2027-01-01).
 - [ ] HNSW similarity index exists.
 - [x] Query endpoint returns nearest chunks in code (`POST /api/search`).
 - [x] RAG answer endpoint returns cited answers in code (`POST /api/chat`).

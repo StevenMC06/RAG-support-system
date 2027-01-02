@@ -2,13 +2,13 @@
 
 ## Contract
 
-`POST /api/chat` keeps its existing JSON response unless a caller explicitly
-requests `Accept: text/event-stream`. Validation and retrieval errors before
+`POST /api/chat` returns JSON unless a caller explicitly requests
+ `Accept: text/event-stream`. Validation and retrieval errors before
 stream startup retain HTTP error responses. Streaming responses use
 `Content-Type: text/event-stream`, and `X-Request-ID` links them to server logs.
 
-The browser-safe TypeScript contract lives in `lib/chat-events.ts`. Each SSE
-frame has an `event` field and a JSON `data` field with a matching `type`:
+`encode_chat_event` in `backend/rag_backend/chat.py` writes the events, and
+`backend/rag_backend/static/answers.js` reads them. Each SSE frame has an `event` field and a JSON `data` field with a matching `type`:
 
 - `sources`: retrieved citation metadata; these are candidates, not a claim that
   every source supports every sentence.
@@ -23,10 +23,10 @@ not by changing HTTP status. Cancelled streams may close without an event.
 
 ## Browser behavior
 
-The page searches first, displays answer fragments as they arrive, and offers
+The admin page searches first, displays answer fragments as they arrive, and offers
 Stop during an active request. Errors or cancellation retain any partial text
 with an incomplete label. Starting another request clears the previous answer.
-Leaving the page aborts the active request. JSON responses are still handled.
+Leaving the page aborts the active request.
 Stop aborts active answer generation and prevents generation from starting after
 a cancelled retrieval. Embedding/database work already running during retrieval
 is not yet interruptible and can finish after the request is cancelled.
@@ -35,28 +35,22 @@ is not yet interruptible and can finish after the request is cancelled.
 
 `firstTextMs` on a model span measures time from SDK invocation to the first
 nonempty text delta. The enclosing request span runs through stream production,
-not just Response construction. Server completion means the response stream
+not just response construction. Server completion means the response stream
 has finished production; client/network drain time is measured separately.
 Usage fields are `inputTokens`, `outputTokens`, and `cachedInputTokens` when the
 provider reports them. Missing usage, including on interrupted streams, is not
 reported as zero. Cancellation uses the `cancelled` outcome.
 
-Browser timing events associate `requestId` with first displayed answer text
-and end-to-end completion. They contain numeric timing metadata and outcome,
-not questions, document excerpts, or answers. Browser timing currently goes to
-the developer console; it is not sent to a managed telemetry service.
+The admin page does not record browser timing.
 
 Streaming reduces the blank wait; it does not promise lower total model
 completion time. Nested spans overlap and should not be summed. No model,
 retrieval, chunking, or citation policy changes are part of this feature.
 
-## Rollback and verification
+## Verification
 
-Restore the browser's JSON request behavior to disable streaming without a
-schema migration. Existing JSON callers remain compatible.
-
-Automated checks cover telemetry lifetimes, fragmented UTF-8/SSE parsing,
-terminal events, route compatibility, provider errors, and cancellation. Run
-`npm run test:coverage`, `npm run lint`, `npx tsc --noEmit`, and `npm run build`.
-Use synthetic delayed streams to verify incremental UI, Stop, incomplete-answer
-errors, and retry behavior before using real model calls for latency baselines.
+`backend/tests/test_chat.py` and `test_telemetry.py` cover route
+compatibility, terminal events, provider errors, cancellation, and span
+lifetimes. `backend/browser_tests/test_admin_answers_browser.py` covers
+fragmented UTF-8 and SSE parsing, incremental display, Stop, incomplete
+answers, and retry. They use a mocked model.
