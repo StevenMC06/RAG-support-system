@@ -98,6 +98,14 @@ def get_document(document_id: int) -> dict[str, Any] | None:
             return cur.fetchone()
 
 
+def document_filenames(document_ids: list[int]) -> dict[int, str]:
+    with connect() as conn:
+        rows = conn.execute(
+            'SELECT id, filename FROM "Document" WHERE id = ANY(%s)', (document_ids,)
+        ).fetchall()
+    return {row["id"]: row["filename"] for row in rows}
+
+
 def utc_now() -> datetime:
     """Naive UTC timestamp, matching Prisma Client's @default(now()) writes."""
     return datetime.now(timezone.utc).replace(tzinfo=None)
