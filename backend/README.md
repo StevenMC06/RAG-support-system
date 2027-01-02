@@ -51,7 +51,7 @@ Inside Compose the backend uses hostname `postgres` and port `5432`.
 
 ## Admin page
 
-With the service running, open <http://127.0.0.1:8000/admin>. The page lists the newest 100 documents, uploads PDFs, and starts text extraction.
+With the service running, open <http://127.0.0.1:8000/admin>. The page lists the newest 100 documents, uploads PDFs, starts text extraction, and searches the extracted text.
 
 | Route | Returns |
 | --- | --- |
@@ -59,9 +59,10 @@ With the service running, open <http://127.0.0.1:8000/admin>. The page lists the
 | `GET /admin/documents` | The list as an HTML fragment, or HTTP 500 with an error fragment |
 | `POST /admin/documents` | The upload result as an HTML fragment: 200, 400 for a refused file, 403 for a cross-site request, or 500 when storage fails |
 | `POST /admin/documents/{id}/extract` | The extraction result as an HTML fragment: 200, 403 for a cross-site request, or the same error status as `POST /api/extract` |
+| `POST /admin/search` | The matching passages as an HTML fragment: 200, 400 for an invalid question, 403 for a cross-site request, or 500 when the search fails |
 | `GET /admin/static/...` | Stylesheet, page script, and bundled htmx |
 
-`GET /admin/documents` and `GET /api/upload` both call `load_documents()` in `rag_backend/upload.py`. One returns HTML and the other returns JSON. `POST /admin/documents` and `POST /api/upload` share `receive_upload()` in the same way, and `POST /admin/documents/{id}/extract` and `POST /api/extract` share `extract_document()`.
+`GET /admin/documents` and `GET /api/upload` both call `load_documents()` in `rag_backend/upload.py`. One returns HTML and the other returns JSON. `POST /admin/documents` and `POST /api/upload` share `receive_upload()` in the same way, and `POST /admin/documents/{id}/extract` and `POST /api/extract` share `extract_document()`, and `POST /admin/search` and `POST /api/search` share `search_passages()`.
 
 ### Upload
 
@@ -85,6 +86,22 @@ The page waits up to 7 minutes: 5 for the database transaction, 1 for reading th
 
 `POST /admin/documents/{id}/extract` requires a local `Host` and a matching `Origin`, as admin uploads do.
 
+### Search
+
+The page sends the question to `POST /admin/search` and shows the 5 closest passages, closest first. Each one has its filename, document ID, chunk number, distance, and full text.
+
+The question is embedded with OpenAI, and passages are ordered by cosine distance: 0 means the same direction, and higher numbers mean less similar text. There is no cutoff, so a question with no good answer still returns the closest passages. The result is empty only when no document has been extracted.
+
+Search results identify a document by ID. The admin route looks up the filenames with a second query, so `POST /api/search` returns the same fields as before.
+
+The page refuses blank questions and questions longer than 2,000 characters before sending them, and the server checks again. Starting a new search cancels the previous one in the page, so an older response cannot replace a newer one. The server may still finish the cancelled search.
+
+The page waits up to 60 seconds. After a failure it removes the earlier passages and keeps the question, so pressing Search again retries. Searching stores nothing, so repeating it is safe.
+
+`POST /admin/search` requires a local `Host` and a matching `Origin`, as admin uploads do. Its retrieval, embedding, and database timing events share a request ID, but there is no request event or `X-Request-ID` header.
+
+### List errors and styles
+
 When a list request fails for any reason, including a proxy error or a stopped server, the page shows its own message with Retry. It never displays the response text.
 
 Colors, type sizes, and spacing are CSS variables at the top of `rag_backend/static/admin.css`. `htmx.min.js` is version 2.0.11 from the `htmx.org` npm package (0BSD license), so the page needs no CDN.
@@ -102,7 +119,7 @@ pytest
 
 Most tests mock database, S3, and OpenAI access. They do not prove a live S3 or OpenAI path.
 
-When `DATABASE_URL` is set, three test files connect to that database. The pgvector tests cover chunk replacement, rollback, the advisory lock (also through the admin route), the time limit, and distance ordering. Tests that insert a document delete it afterward, and the `uploadedAt` test sets the timezone only for its own connections. When the database or pgvector is unavailable, these checks are skipped locally. In CI, the pgvector tests fail instead.
+When `DATABASE_URL` is set, three test files connect to that database. The pgvector tests cover chunk replacement, rollback, the advisory lock (also through the admin route), the time limit, and distance ordering (also through the admin search). Tests that insert a document delete it afterward, and the `uploadedAt` test sets the timezone only for its own connections. When the database or pgvector is unavailable, these checks are skipped locally. In CI, the pgvector tests fail instead.
 
 ### Browser tests
 
@@ -112,7 +129,7 @@ playwright install --only-shell chromium
 pytest browser_tests
 ```
 
-These tests open `/admin` in headless Chromium against a local server with mocked storage, so they need no database or S3. For the list, they check that a plain 502, a refused connection, and an application error each show the page's own message, and that Retry restores the list and keyboard focus. For uploads, they check validation, progress, failures and retry, the time limit, the list refresh, and that a form on another site stores nothing. For extraction, they check progress across a list refresh, duplicate submits, failures and retry, the time limit, the status update, and that a form on another site starts nothing, also through the JSON extract, search, and chat routes. The install command downloads the browser once per Playwright version.
+These tests open `/admin` in headless Chromium against a local server with mocked storage, so they need no database or S3. For the list, they check that a plain 502, a refused connection, and an application error each show the page's own message, and that Retry restores the list and keyboard focus. For uploads, they check validation, progress, failures and retry, the time limit, the list refresh, and that a form on another site stores nothing. For extraction, they check progress across a list refresh, duplicate submits, failures and retry, the time limit, the status update, and that a form on another site starts nothing, also through the JSON extract, search, and chat routes. For search, they check ranked passages, loading, invalid questions, empty results, failures and retry, the time limit, that an older response cannot replace a newer one, that long text and markup stay contained, and that a form on another site starts nothing. The install command downloads the browser once per Playwright version.
 
 Plain `pytest` does not run them. They are a separate command because Playwright's synchronous API can conflict with the async code in the other tests. CI runs both.
 
