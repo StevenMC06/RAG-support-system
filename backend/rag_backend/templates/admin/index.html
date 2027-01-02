@@ -82,4 +82,23 @@
   </form>
   <div id="search-results"></div>
 </section>
+<section class="search" aria-labelledby="answers-heading">
+  <h2 class="page-title" id="answers-heading">Answers</h2>
+  <form id="answer-form" method="post" aria-labelledby="answers-heading">
+    <textarea class="answer-question" id="answer-question" rows="4" maxlength="{{ max_question_length }}" placeholder="Ask a question about your documents..." aria-label="Ask about your documents" aria-describedby="answer-message"></textarea>
+    <div class="answer-actions">
+      <button class="button" id="answer-submit" type="submit" disabled>Ask Question</button>
+      <button class="button" id="answer-stop" type="button" hidden>Stop</button>
+    </div>
+    <p class="search-message" id="answer-message" aria-live="polite"></p>
+  </form>
+  <section class="panel answer" id="answer" aria-labelledby="answer-heading" hidden>
+    <h3 class="answer-heading" id="answer-heading">Answer</h3>
+    <p class="passage-text" id="answer-text"></p>
+    <div class="answer-sources" id="answer-sources" hidden>
+      <h4 class="answer-heading">Retrieved Sources</h4>
+      <ul class="answer-source-list muted" id="answer-source-list"></ul>
+    </div>
+  </section>
+</section>
 {% endblock %}
