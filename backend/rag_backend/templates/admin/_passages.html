@@ -1,0 +1,25 @@
+{%- if passages -%}
+{{ passages|length }} passage{{ "" if passages|length == 1 else "s" }}, closest first
+{%- else -%}
+No passages found. Extract text from a document, then search again.
+{%- endif %}
+<div hx-swap-oob="innerHTML:#search-results">
+  {% if passages %}
+  <div class="panel">
+    <p class="search-asked">{{ question }}</p>
+    <ol class="passages" role="list" aria-label="Matching passages">
+      {% for passage in passages %}
+      <li class="passage">
+        <p class="passage-name"><span class="muted">{{ loop.index }}.</span> {{ passage.filename }}</p>
+        <p class="passage-reference muted">
+          <span>Document {{ passage.document_id }}</span>
+          <span>Chunk {{ passage.chunk_index }}</span>
+          <span>Distance {{ passage.distance }}</span>
+        </p>
+        <p class="passage-text">{{ passage.content }}</p>
+      </li>
+      {% endfor %}
+    </ol>
+  </div>
+  {% endif %}
+</div>

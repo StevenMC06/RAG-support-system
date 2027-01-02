@@ -41,7 +41,12 @@ def test_page_loads_without_reading_documents(client: TestClient) -> None:
 
 @pytest.mark.parametrize(
     ("name", "content_type"),
-    [("admin.css", "text/css"), ("admin.js", "javascript"), ("htmx.min.js", "javascript")],
+    [
+        ("admin.css", "text/css"),
+        ("admin.js", "javascript"),
+        ("answers.js", "javascript"),
+        ("htmx.min.js", "javascript"),
+    ],
 )
 def test_page_assets_are_served_locally(
     client: TestClient, name: str, content_type: str

@@ -64,14 +64,15 @@ flowchart LR
     Python --> Logs
     Admin[Admin browser on localhost] --> AdminPage[FastAPI admin page]
     AdminPage -->|list documents| Python
-    AdminPage -->|upload PDF or extract text| Origin{Local host and same origin?}
+    AdminPage -->|upload PDF, extract text, search, or ask| Origin{Local host and same origin?}
     Origin -->|yes| Python
     Origin -->|no| Refused[HTTP 403]
 ```
 
-The admin page is part of the FastAPI service. It reads and uploads documents
-and extracts their text through the same functions as the JSON API. Admin
-uploads and extractions must pass the origin check. The Python
+The admin page is part of the FastAPI service. It reads and uploads documents,
+extracts their text, and searches it through the same functions as the JSON
+API. Admin uploads, extractions, and searches must pass the origin check.
+For answers, the page calls `POST /api/chat` directly. The Python
 `POST /api/upload`, `/api/extract`, `/api/search`, and `/api/chat` routes apply
 it when the request has an `Origin` header, so clients that are not browsers
 are unaffected. The Next.js routes have no such check.
@@ -166,15 +167,58 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
-    participant C as Client
+    participant B as Admin browser
+    participant A as FastAPI admin routes
+    participant P as search_passages
+    participant O as OpenAI
+    participant D as PostgreSQL
+    Note over B: Check the question and cancel any search in progress
+    B->>A: POST /admin/search
+    alt Host is not local or Origin does not match
+        A-->>B: HTTP 403, body not read
+    else Same origin
+        A->>P: Search for the question
+        alt Question is invalid
+            P-->>A: SearchError
+            A-->>B: HTTP 400 with message
+        else Question is valid
+            P->>O: Embed the question
+            P->>D: Select the 5 closest chunks by cosine distance
+            alt A step fails
+                P-->>A: SearchError
+                A-->>B: HTTP 500 with safe message
+            else Search succeeds
+                P-->>A: Chunks with distances
+                A->>D: Look up filenames when there are chunks
+                A-->>B: HTTP 200 with ranked passages or empty message
+            end
+        end
+    end
+    Note over B: Any failure removes earlier passages and keeps the question for a retry
+```
+
+```mermaid
+sequenceDiagram
+    participant C as Admin page or other client
     participant P as FastAPI chat route
     participant O as OpenAI
     C->>P: POST /api/chat (text/event-stream)
     Note over C,P: A foreign Origin gets HTTP 403 before the body is read
+    Note over P: Retrieve the 5 closest chunks
     P->>O: Start streamed answer
+    P-->>C: sources event
     loop Until the answer ends or the client disconnects
         O-->>P: Next chunk
         P-->>C: delta event
+    end
+    alt Answer is complete
+        P-->>C: done event
+    else Model fails or stops early
+        P-->>C: error event
+        Note over C: Keep the partial text and label it incomplete
+    else Stop or a lost connection
+        C--xP: Disconnect
+        Note over C: Keep the partial text and label it incomplete
     end
     P->>O: Close stream
 ```

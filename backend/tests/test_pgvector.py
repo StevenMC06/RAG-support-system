@@ -176,6 +176,35 @@ def test_admin_extraction_is_refused_while_locked_then_succeeds(document_id: int
     assert _status(document_id) == "processed"
 
 
+def test_admin_search_ranks_stored_passages_by_distance(document_id: int) -> None:
+    db.replace_document_chunks(
+        document_id,
+        _chunks("near passage", "exact passage"),
+        lambda texts, timeout: [_axis(500, 0.1), _axis(500)],
+    )
+    origin = "http://127.0.0.1:8000"
+    with patch(
+        "rag_backend.retrieval.embeddings.create_embeddings", return_value=[_axis(500)]
+    ) as embed:
+        response = TestClient(app, base_url=origin).post(
+            "/admin/search", data={"question": " refunds "}, headers={"Origin": origin}
+        )
+    assert response.status_code == 200
+    assert embed.call_args.args[0] == ["refunds"]
+    expected = [
+        "pgvector-test.pdf",
+        f"Document {document_id}",
+        "Chunk 1",
+        "Distance 0.0000",
+        "exact passage",
+        "Chunk 0",
+        "Distance 0.0050",
+        "near passage",
+    ]
+    positions = [response.text.index(text) for text in expected]
+    assert positions == sorted(positions)
+
+
 def test_blocked_final_update_stops_at_the_transaction_limit(
     document_id: int, monkeypatch
 ) -> None:

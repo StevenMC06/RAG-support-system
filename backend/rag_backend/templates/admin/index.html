@@ -1,6 +1,7 @@
 {% extends "admin/base.html" %}
 {% block title %}Documents{% endblock %}
 {% block content %}
+<a class="skip" href="#search-question">Go to search</a>
 <section
   aria-labelledby="documents-heading"
   data-region="documents"
@@ -57,5 +58,47 @@
     <noscript><div class="message"><p>This page needs JavaScript.</p></div></noscript>
   </div>
   <template id="documents-error">{% include "admin/_error.html" %}</template>
+</section>
+<section class="search" aria-labelledby="search-heading">
+  <h2 class="page-title" id="search-heading">Search</h2>
+  <form
+    id="search-form"
+    method="post"
+    role="search"
+    aria-labelledby="search-heading"
+    data-max-length="{{ max_question_length }}"
+    hx-post="/admin/search"
+    hx-target="#search-message"
+    hx-sync="this:replace"
+    hx-request='{"timeout":60000}'
+  >
+    <label class="search-label" for="search-question">Question</label>
+    <div class="search-row">
+      <input class="search-question" id="search-question" name="question" type="text" autocomplete="off" aria-describedby="search-hint search-message">
+      <button class="button" type="submit">Search</button>
+    </div>
+    <p class="upload-hint" id="search-hint">Shows the 5 closest passages from extracted documents. A lower distance is a closer match.</p>
+    <p class="search-message" id="search-message" aria-live="polite"></p>
+  </form>
+  <div id="search-results"></div>
+</section>
+<section class="search" aria-labelledby="answers-heading">
+  <h2 class="page-title" id="answers-heading">Answers</h2>
+  <form id="answer-form" method="post" aria-labelledby="answers-heading">
+    <textarea class="answer-question" id="answer-question" rows="4" maxlength="{{ max_question_length }}" placeholder="Ask a question about your documents..." aria-label="Ask about your documents" aria-describedby="answer-message"></textarea>
+    <div class="answer-actions">
+      <button class="button" id="answer-submit" type="submit" disabled>Ask Question</button>
+      <button class="button" id="answer-stop" type="button" hidden>Stop</button>
+    </div>
+    <p class="search-message" id="answer-message" aria-live="polite"></p>
+  </form>
+  <section class="panel answer" id="answer" aria-labelledby="answer-heading" hidden>
+    <h3 class="answer-heading" id="answer-heading">Answer</h3>
+    <p class="passage-text" id="answer-text"></p>
+    <div class="answer-sources" id="answer-sources" hidden>
+      <h4 class="answer-heading">Retrieved Sources</h4>
+      <ul class="answer-source-list muted" id="answer-source-list"></ul>
+    </div>
+  </section>
 </section>
 {% endblock %}

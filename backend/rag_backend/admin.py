@@ -6,9 +6,12 @@ from typing import Any
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
 
+from rag_backend import db
 from rag_backend.extract import ExtractError, extract_document
 from rag_backend.origin import is_same_origin
+from rag_backend.search import MAX_QUESTION_LENGTH, SearchError, search_passages
 from rag_backend.upload import (
     DOCUMENT_LIST_LIMIT,
     MAX_FILE_SIZE,
@@ -50,7 +53,9 @@ def _document_view(document: dict[str, Any]) -> dict[str, Any]:
 @router.get("")
 def admin_page(request: Request) -> HTMLResponse:
     return templates.TemplateResponse(
-        request, "admin/index.html", {"max_file_size": MAX_FILE_SIZE}
+        request,
+        "admin/index.html",
+        {"max_file_size": MAX_FILE_SIZE, "max_question_length": MAX_QUESTION_LENGTH},
     )
 
 
@@ -116,3 +121,47 @@ def start_extraction(request: Request, document_id: int) -> HTMLResponse:
         f"Extracted text into {count} chunk{'' if count == 1 else 's'}.",
         trigger="documents-changed",
     )
+
+
+def _passage_view(chunk: dict[str, Any], filenames: dict[int, str]) -> dict[str, Any]:
+    distance = chunk["distance"]
+    return {
+        "filename": filenames.get(chunk["documentId"], "Unknown document"),
+        "document_id": chunk["documentId"],
+        "chunk_index": chunk["chunkIndex"],
+        "distance": "unknown" if distance is None else f"{distance:.4f}",
+        "content": chunk["content"],
+    }
+
+
+def _search_fragment(request: Request, question: Any) -> HTMLResponse:
+    try:
+        found = search_passages(question)
+    except SearchError as error:
+        return _result(request, f"{error.message}.", error.status)
+
+    chunks = found["results"]
+    try:
+        filenames = (
+            db.document_filenames([chunk["documentId"] for chunk in chunks]) if chunks else {}
+        )
+    except Exception:
+        logger.exception("Filename lookup failed")
+        return _result(request, "Search failed.", 500)
+    return templates.TemplateResponse(
+        request,
+        "admin/_passages.html",
+        {
+            "question": found["question"],
+            "passages": [_passage_view(chunk, filenames) for chunk in chunks],
+        },
+        headers={"Cache-Control": "no-store", "X-Admin-Fragment": "passages"},
+    )
+
+
+@router.post("/search")
+async def search(request: Request) -> HTMLResponse:
+    if not is_same_origin(request):
+        return _result(request, "Search from the admin page on this computer.", 403)
+    question = (await request.form()).get("question")
+    return await run_in_threadpool(_search_fragment, request, question)

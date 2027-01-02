@@ -1,4 +1,5 @@
 import logging
+from typing import Any
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
@@ -14,6 +15,30 @@ logger = logging.getLogger(__name__)
 MAX_QUESTION_LENGTH = 2000
 
 
+class SearchError(Exception):
+    def __init__(self, message: str, status: int) -> None:
+        super().__init__(message)
+        self.message = message
+        self.status = status
+
+
+def search_passages(question: Any, trace: TraceContext | None = None) -> dict[str, Any]:
+    if (
+        not isinstance(question, str)
+        or not _js_trim(question)
+        or js_length(question) > MAX_QUESTION_LENGTH
+    ):
+        raise SearchError("Invalid question", 400)
+
+    trimmed = _js_trim(question)
+    try:
+        results = retrieve_chunks(trimmed, 5, trace)
+    except Exception:
+        logger.exception("Search failed")
+        raise SearchError("Search failed", 500)
+    return {"question": trimmed, "results": results}
+
+
 def _search_sync(raw_body: bytes, trace: TraceContext) -> JSONResponse:
     try:
         body = parse_json_body(raw_body)
@@ -22,25 +47,14 @@ def _search_sync(raw_body: bytes, trace: TraceContext) -> JSONResponse:
             {"success": False, "message": "Invalid request body"}, status_code=400
         )
 
+    question = body.get("question") if isinstance(body, dict) else None
     try:
-        question = body.get("question") if isinstance(body, dict) else None
-        if (
-            not isinstance(question, str)
-            or not _js_trim(question)
-            or js_length(question) > MAX_QUESTION_LENGTH
-        ):
-            return Utf8JSONResponse(
-                {"success": False, "message": "Invalid question"}, status_code=400
-            )
-
-        trimmed = _js_trim(question)
-        results = retrieve_chunks(trimmed, 5, trace)
-        return Utf8JSONResponse({"success": True, "question": trimmed, "results": results})
-    except Exception:
-        logger.exception("Search failed")
+        found = search_passages(question, trace)
+    except SearchError as error:
         return Utf8JSONResponse(
-            {"success": False, "message": "Search failed"}, status_code=500
+            {"success": False, "message": error.message}, status_code=error.status
         )
+    return Utf8JSONResponse({"success": True, **found})
 
 
 async def post_search(request: Request) -> JSONResponse:
