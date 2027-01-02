@@ -1,6 +1,6 @@
 # ADR-015: Use a reusable Prisma client, but ensure it actually exists
 
-**Status:** Accepted
+**Status:** Superseded by [ADR-021](021-python-service-replaces-nextjs.md)
 
 ## Context
 
