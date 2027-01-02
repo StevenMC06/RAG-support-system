@@ -51,7 +51,7 @@ Inside Compose the backend uses hostname `postgres` and port `5432`.
 
 ## Admin page
 
-With the service running, open <http://127.0.0.1:8000/admin>. The page lists the newest 100 documents, uploads PDFs, starts text extraction, and searches the extracted text.
+With the service running, open <http://127.0.0.1:8000/admin>. The page lists the newest 100 documents, uploads PDFs, starts text extraction, searches the extracted text, and answers questions about it.
 
 | Route | Returns |
 | --- | --- |
@@ -60,7 +60,7 @@ With the service running, open <http://127.0.0.1:8000/admin>. The page lists the
 | `POST /admin/documents` | The upload result as an HTML fragment: 200, 400 for a refused file, 403 for a cross-site request, or 500 when storage fails |
 | `POST /admin/documents/{id}/extract` | The extraction result as an HTML fragment: 200, 403 for a cross-site request, or the same error status as `POST /api/extract` |
 | `POST /admin/search` | The matching passages as an HTML fragment: 200, 400 for an invalid question, 403 for a cross-site request, or 500 when the search fails |
-| `GET /admin/static/...` | Stylesheet, page script, and bundled htmx |
+| `GET /admin/static/...` | Stylesheet, page scripts, and bundled htmx |
 
 `GET /admin/documents` and `GET /api/upload` both call `load_documents()` in `rag_backend/upload.py`. One returns HTML and the other returns JSON. `POST /admin/documents` and `POST /api/upload` share `receive_upload()` in the same way, and `POST /admin/documents/{id}/extract` and `POST /api/extract` share `extract_document()`, and `POST /admin/search` and `POST /api/search` share `search_passages()`.
 
@@ -100,6 +100,16 @@ The page waits up to 60 seconds. After a failure it removes the earlier passages
 
 `POST /admin/search` requires a local `Host` and a matching `Origin`, as admin uploads do. Its retrieval, embedding, and database timing events share a request ID, but there is no request event or `X-Request-ID` header.
 
+### Answers
+
+This section is a port of the question form in `app/page.tsx`. It sends the question to `POST /api/chat` with `Accept: text/event-stream` and shows the answer as it arrives, followed by each source's document ID, chunk number, and distance. There is no separate admin route, and `chat.py` is unchanged.
+
+`static/answers.js` reads the stream with the same rules as `lib/chat-stream-client.ts`. Only a `done` event means the answer is complete. If the stream ends without it, sends an `error` event, or is malformed, the page keeps the text so far, labels it "Answer (incomplete)", and says the answer was interrupted. It never displays the server's error text. The question stays in the field, so asking again retries.
+
+Stop closes the connection. The server then closes the model stream, or never starts it if the search was still running. Embedding and database work that already started can still finish. The page has no time limit for answers, as in the TypeScript page.
+
+See [streaming chat](../documentation/operations/streaming-chat.md) for the event format.
+
 ### List errors and styles
 
 When a list request fails for any reason, including a proxy error or a stopped server, the page shows its own message with Retry. It never displays the response text.
@@ -129,7 +139,7 @@ playwright install --only-shell chromium
 pytest browser_tests
 ```
 
-These tests open `/admin` in headless Chromium against a local server with mocked storage, so they need no database or S3. For the list, they check that a plain 502, a refused connection, and an application error each show the page's own message, and that Retry restores the list and keyboard focus. For uploads, they check validation, progress, failures and retry, the time limit, the list refresh, and that a form on another site stores nothing. For extraction, they check progress across a list refresh, duplicate submits, failures and retry, the time limit, the status update, and that a form on another site starts nothing, also through the JSON extract, search, and chat routes. For search, they check ranked passages, loading, invalid questions, empty results, failures and retry, the time limit, that an older response cannot replace a newer one, that long text and markup stay contained, and that a form on another site starts nothing. The install command downloads the browser once per Playwright version.
+These tests open `/admin` in headless Chromium against a local server with mocked storage, so they need no database or S3. For the list, they check that a plain 502, a refused connection, and an application error each show the page's own message, and that Retry restores the list and keyboard focus. For uploads, they check validation, progress, failures and retry, the time limit, the list refresh, and that a form on another site stores nothing. For extraction, they check progress across a list refresh, duplicate submits, failures and retry, the time limit, the status update, and that a form on another site starts nothing, also through the JSON extract, search, and chat routes. For search, they check ranked passages, loading, invalid questions, empty results, failures and retry, the time limit, that an older response cannot replace a newer one, that long text and markup stay contained, and that a form on another site starts nothing. For answers, they check streaming, sources, Stop during the search and during the answer, interrupted answers and retry, contained text, and the stream parser. The install command downloads the browser once per Playwright version.
 
 Plain `pytest` does not run them. They are a separate command because Playwright's synchronous API can conflict with the async code in the other tests. CI runs both.
 

@@ -64,14 +64,15 @@ flowchart LR
     Python --> Logs
     Admin[Admin browser on localhost] --> AdminPage[FastAPI admin page]
     AdminPage -->|list documents| Python
-    AdminPage -->|upload PDF, extract text, or search| Origin{Local host and same origin?}
+    AdminPage -->|upload PDF, extract text, search, or ask| Origin{Local host and same origin?}
     Origin -->|yes| Python
     Origin -->|no| Refused[HTTP 403]
 ```
 
 The admin page is part of the FastAPI service. It reads and uploads documents,
 extracts their text, and searches it through the same functions as the JSON
-API. Admin uploads, extractions, and searches must pass the origin check. The Python
+API. Admin uploads, extractions, and searches must pass the origin check.
+For answers, the page calls `POST /api/chat` directly. The Python
 `POST /api/upload`, `/api/extract`, `/api/search`, and `/api/chat` routes apply
 it when the request has an `Origin` header, so clients that are not browsers
 are unaffected. The Next.js routes have no such check.
@@ -198,15 +199,26 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
-    participant C as Client
+    participant C as Admin page or other client
     participant P as FastAPI chat route
     participant O as OpenAI
     C->>P: POST /api/chat (text/event-stream)
     Note over C,P: A foreign Origin gets HTTP 403 before the body is read
+    Note over P: Retrieve the 5 closest chunks
     P->>O: Start streamed answer
+    P-->>C: sources event
     loop Until the answer ends or the client disconnects
         O-->>P: Next chunk
         P-->>C: delta event
+    end
+    alt Answer is complete
+        P-->>C: done event
+    else Model fails or stops early
+        P-->>C: error event
+        Note over C: Keep the partial text and label it incomplete
+    else Stop or a lost connection
+        C--xP: Disconnect
+        Note over C: Keep the partial text and label it incomplete
     end
     P->>O: Close stream
 ```

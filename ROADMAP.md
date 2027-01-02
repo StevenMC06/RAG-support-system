@@ -19,8 +19,8 @@ The project is changing from a user-facing chat app into a system that LLMs call
 | 1 | Admin layout and document list | Responsive; real data; loading, empty, and error states | Done |
 | 2 | PDF upload | Validation, loading, errors, list refresh, cross-site request protection | Done |
 | 3 | Extraction | Progress, duplicate prevention, status update, retry | Done |
-| 4 | Semantic search | Ranked passages, references, distances, empty results | In review |
-| 5 | Answers | Streaming, citations, Stop, interrupted answers | Not started |
+| 4 | Semantic search | Ranked passages, references, distances, empty results | Done |
+| 5 | Answers | Streaming, citations, Stop, interrupted answers | In review |
 | 6 | Shared LLM tools | Read-only, validated input, safe output | Not started |
 | 7 | HTTP tool endpoints | Schemas, execution, errors | Not started |
 | 8 | MCP server | Discovery, execution, same results as HTTP | Not started |
